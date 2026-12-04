@@ -1,0 +1,80 @@
+# Same-domain gateway (the role docker/nginx.conf plays in meal-ordering-frontend): terminates TLS,
+# sends / to the web and /api to the API. Its nginx.conf comes from the environment
+# (configMapGenerator meal-gateway-config); a change to it rolls the pods.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: meal-gateway
+  labels:
+    app.kubernetes.io/name: meal-gateway
+    app.kubernetes.io/component: gateway
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: meal-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: meal-gateway
+        app.kubernetes.io/component: gateway
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101 # "nginx" in the unprivileged image
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          ports:
+            - name: web-https
+              containerPort: 8443
+            - name: api-https
+              containerPort: 8444
+          readinessProbe:
+            tcpSocket:
+              port: web-https
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: web-https
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/conf.d
+              readOnly: true
+            - name: tls-web
+              mountPath: /etc/nginx/tls/web
+              readOnly: true
+            - name: tls-api
+              mountPath: /etc/nginx/tls/api
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: meal-gateway-config
+        # kubernetes.io/tls secrets, created by hand (see README).
+        - name: tls-web
+          secret:
+            secretName: meal-web-tls
+        - name: tls-api
+          secret:
+            secretName: meal-api-tls
+        - name: tmp
+          emptyDir: {}

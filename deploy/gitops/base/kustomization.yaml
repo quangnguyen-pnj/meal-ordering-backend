@@ -1,0 +1,15 @@
+# Everything the meal ordering system runs, the same in every environment. An environment
+# (envs/<env>) adds its namespace, image tags, configuration and the gateway's nginx.conf.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: meal-ordering
+    includeSelectors: false
+resources:
+  - api/deployment.yaml
+  - api/service.yaml
+  - web/deployment.yaml
+  - web/service.yaml
+  - gateway/deployment.yaml
+  - gateway/service.yaml

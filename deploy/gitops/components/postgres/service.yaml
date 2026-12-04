@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: meal-postgres
+  labels:
+    app.kubernetes.io/name: meal-postgres
+spec:
+  selector:
+    app.kubernetes.io/name: meal-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

@@ -1,0 +1,6 @@
+# Never commit secrets: they are created in the cluster by hand (README).
+*.key
+*.pem
+*secret*.yaml
+!**/sealed-*.yaml
+.env

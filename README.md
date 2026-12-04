@@ -59,6 +59,12 @@ Every variable, with development values, is in [.env.example](.env.example): dat
 
 Tests start a throwaway PostgreSQL (embedded) or use `TEST_DATABASE_URL`. The pnpm scripts `lint`, `typecheck`, `test` and `build` run the same Maven goals.
 
+## CI/CD
+
+Docker images are built and pushed to GHCR, then deployed to Kubernetes by Argo CD through the
+`meal-ordering-gitops` repository. The pipeline lives in `ci/*.sh` and runs on any CI tool
+(`.github/workflows/ci-cd.yml` and `bitbucket-pipelines.yml` only call it): see [ci/README.md](ci/README.md).
+
 ## API description
 
 With `API_DOCS_ENABLED=true` (development) the API serves its OpenAPI description at `/api/openapi.json`. After changing a request or response, `pnpm openapi` rewrites `openapi.json` (a test fails while it is stale); then copy it to `openapi/openapi.json` in meal-ordering-frontend and run `pnpm api:types` there.

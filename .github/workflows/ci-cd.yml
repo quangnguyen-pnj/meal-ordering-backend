@@ -1,0 +1,53 @@
+# CI/CD of meal-api on GitHub Actions. The work is done by ci/*.sh: this file only calls them, so
+# bitbucket-pipelines.yml (or Jenkins, GitLab CI…) runs exactly the same pipeline. See ci/README.md.
+#   pull request  -> checks
+#   push to main  -> checks, image pushed to GHCR, UAT deployed through the GitOps repository
+name: ci-cd
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Checks, image
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io with the workflow's own token
+    steps:
+      - uses: actions/checkout@v5
+      - name: Checks
+        run: ci/test.sh
+      - name: Build and push the image
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: ci/build-push.sh
+        env:
+          REGISTRY_USERNAME: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+
+  deploy-uat:
+    name: Deploy UAT
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Settings > Environments > uat: holds GITOPS_TOKEN; can require an approval.
+    environment: uat
+    concurrency: deploy-uat
+    steps:
+      - uses: actions/checkout@v5
+      - name: Point UAT at the new image
+        run: ci/deploy.sh uat
+        env:
+          GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}

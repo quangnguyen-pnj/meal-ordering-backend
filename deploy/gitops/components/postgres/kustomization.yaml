@@ -1,0 +1,8 @@
+# PostgreSQL 17 inside the cluster, for an environment without a database server of its own.
+# Credentials come from the meal-postgres secret (created by hand, see README); the API's
+# DATABASE_URL then points at postgresql://<user>:<password>@meal-postgres:5432/<db>?schema=public
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - statefulset.yaml
+  - service.yaml

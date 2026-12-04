@@ -1,0 +1,18 @@
+# Entry point of the system. The environment decides how it is published (externalIPs,
+# LoadBalancer, NodePort…) and on which ports.
+apiVersion: v1
+kind: Service
+metadata:
+  name: meal-gateway
+  labels:
+    app.kubernetes.io/name: meal-gateway
+spec:
+  selector:
+    app.kubernetes.io/name: meal-gateway
+  ports:
+    - name: web-https
+      port: 8443
+      targetPort: web-https
+    - name: api-https
+      port: 8444
+      targetPort: api-https

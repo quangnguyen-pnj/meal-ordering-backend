@@ -1,0 +1,35 @@
+# UAT: https://pnjp-datcom-uat.pnj.com.vn (web, port 8010)
+#      https://pnjp-datcom-api-uat.pnj.com.vn (API, port 8011), both on 192.168.5.28.
+# Argo CD application: argocd/meal-uat.yaml. CI rewrites the newTag values below (ci/deploy.sh of
+# each application repository); "set-by-ci" stays until the first pipeline of each one runs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: meal-uat
+
+resources:
+  - namespace.yaml
+  - ../../base
+
+# PostgreSQL inside the cluster. Remove this line to use a database outside the cluster: only
+# DATABASE_URL in the meal-api-env secret changes.
+components:
+  - ../../components/postgres
+
+images:
+  - name: meal-api
+    newName: ghcr.io/quangnguyen-pnj/meal-api
+    newTag: "set-by-ci"
+  - name: meal-web
+    newName: ghcr.io/quangnguyen-pnj/meal-web
+    newTag: "set-by-ci"
+
+configMapGenerator:
+  - name: meal-api-config
+    envs:
+      - api.env
+  - name: meal-gateway-config
+    files:
+      - default.conf=gateway.conf
+
+patches:
+  - path: gateway-service.yaml

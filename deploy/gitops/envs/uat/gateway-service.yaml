@@ -1,0 +1,17 @@
+# Publishes the gateway on 192.168.5.28:8010 (web) and :8011 (API). kube-proxy receives traffic
+# for an external IP on the node that holds it, so no cluster setting has to change. If the
+# cluster refuses externalIPs (DenyServiceExternalIPs) or uses MetalLB / NodePort, see README.
+apiVersion: v1
+kind: Service
+metadata:
+  name: meal-gateway
+spec:
+  externalIPs:
+    - 192.168.5.28
+  ports:
+    - name: web-https
+      port: 8010
+      targetPort: web-https
+    - name: api-https
+      port: 8011
+      targetPort: api-https

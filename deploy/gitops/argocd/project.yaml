@@ -1,0 +1,16 @@
+# Argo CD project: what the meal applications may deploy, and where.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: meal
+  namespace: argocd
+spec:
+  description: PNJP meal ordering system
+  sourceRepos:
+    - https://github.com/quangnguyen-pnj/meal-ordering-gitops.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: meal-*
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace

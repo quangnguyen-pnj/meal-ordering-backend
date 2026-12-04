@@ -1,0 +1,30 @@
+# UAT application: follows envs/uat on main. Every commit there (the image tags CI writes, or a
+# change made by hand) is applied automatically; changes made with kubectl are reverted.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: meal-uat
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: meal
+  source:
+    repoURL: https://github.com/quangnguyen-pnj/meal-ordering-gitops.git
+    targetRevision: main
+    path: envs/uat
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: meal-uat
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

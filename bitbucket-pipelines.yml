@@ -1,0 +1,38 @@
+# CI/CD of meal-api on Bitbucket Pipelines. Same scripts and stages as .github/workflows/ci-cd.yml;
+# see ci/README.md for the variables to set.
+#   pull request  -> checks
+#   push to main  -> checks, image pushed to the registry, UAT deployed through the GitOps repository
+image: atlassian/default-image:4
+
+definitions:
+  services:
+    docker:
+      memory: 6144 # the checks run inside "docker build" (Maven/Node and their tests)
+  steps:
+    - step: &checks
+        name: Checks
+        size: 2x
+        services: [docker]
+        script:
+          - ci/test.sh
+    - step: &checks-and-image
+        name: Checks, image
+        size: 2x
+        services: [docker]
+        script:
+          - ci/test.sh
+          - ci/build-push.sh # REGISTRY_USERNAME, REGISTRY_PASSWORD
+    - step: &deploy-uat
+        name: Deploy UAT
+        deployment: uat # Repository settings > Deployments; GITOPS_TOKEN lives there
+        script:
+          - ci/deploy.sh uat
+
+pipelines:
+  pull-requests:
+    '**':
+      - step: *checks
+  branches:
+    main:
+      - step: *checks-and-image
+      - step: *deploy-uat
