@@ -1,11 +1,18 @@
-# PostgreSQL 17 for the local overlay only (UAT and production use a company server through
-# DATABASE_URL). Data survives pod restarts in the PVC; `kubectl delete -k` removes it.
+# PostgreSQL 17 for the local and UAT overlays (production: TODO, a managed company server through
+# DATABASE_URL). Data lives in the PVC "data-meal-postgres-0" and survives pod restarts and
+# redeploys; neither Argo CD nor `kubectl delete -k` deletes that PVC, only deleting it by hand does.
+#
+# Argo CD sync wave -1: Argo CD applies PostgreSQL and waits until it is healthy before it applies
+# meal-api (wave 0), so Flyway finds the database on the API's first start. (kubectl ignores the
+# annotation; the API then restarts a few times until PostgreSQL is ready.)
 apiVersion: v1
 kind: Service
 metadata:
   name: meal-postgres
   labels:
     app: meal-postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
 spec:
   selector:
     app: meal-postgres
@@ -20,6 +27,8 @@ metadata:
   name: meal-postgres
   labels:
     app: meal-postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
 spec:
   serviceName: meal-postgres
   replicas: 1
@@ -81,6 +90,9 @@ spec:
       volumes:
         - name: run
           emptyDir: {}
+  # The cluster's default StorageClass provides the volume. volumeClaimTemplates cannot change on
+  # an existing StatefulSet: changing the size or class here means deleting the StatefulSet (not
+  # the PVC) and letting Argo CD create it again.
   volumeClaimTemplates:
     - metadata:
         name: data
