@@ -3,14 +3,14 @@
 # The API trusts X-Forwarded-Proto/-Host only from private addresses (Tomcat RemoteIpValve defaults:
 # 10/8, 172.16/12, 192.168/16, 100.64/10, 127/8), which covers the proxy and the pod network.
 #
-# TODO(platform): how this cluster publishes a Service on a host port is not known yet. This assumes
-# a LoadBalancer implementation that binds 192.168.5.28:8011 (k3s ServiceLB/Klipper does this on every
-# node; MetalLB would need 192.168.5.28 in its address pool, see loadBalancerIP below). Alternatives,
-# each a change to this file only (the ClusterIP meal-api-service in base stays as it is):
-#   - NodePort 8011, if the API server's --service-node-port-range includes 8011;
-#   - a Gateway listener on port 8011 plus an HTTPRoute to meal-api-service:3001;
-#   - hostPort 8011 on the api container (pins the pod to that node).
-# If another app on this Argo CD is already published on 192.168.5.28, copy its pattern instead.
+# externalIPs: the cluster has no LoadBalancer implementation (a LoadBalancer Service stays
+# <pending> and Argo CD shows it Progressing forever), and a NodePort cannot be 8011 (30000-32767).
+# kube-proxy on the node that owns 192.168.5.28 sends connections to 192.168.5.28:8011 to this
+# Service, wherever the pod runs. Requirements (TODO(platform): confirm):
+#   - 192.168.5.28 is the address of a cluster node (`kubectl get nodes -o wide`);
+#   - the cluster does not reject externalIPs (admission plugin DenyServiceExternalIPs, or a policy);
+#   - nothing else on 192.168.5.28 listens on port 8011.
+# meal-web-public (meal-ordering-frontend) uses 192.168.5.28:8010 the same way.
 apiVersion: v1
 kind: Service
 metadata:
@@ -18,9 +18,9 @@ metadata:
   labels:
     app: meal-api
 spec:
-  type: LoadBalancer
-  # MetalLB / cloud LBs: uncomment to ask for this exact address.
-  # loadBalancerIP: 192.168.5.28
+  type: ClusterIP
+  externalIPs:
+    - 192.168.5.28
   selector:
     app: meal-api
   ports:

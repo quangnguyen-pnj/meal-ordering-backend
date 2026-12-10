@@ -9,7 +9,7 @@ k8s/
   base/                 Deployment meal-api (probes, resources, non-root), ClusterIP Service meal-api-service:3001
   components/postgres/  PostgreSQL 17 in the cluster (StatefulSet meal-postgres + PVC, Service meal-postgres:5432)
   overlays/local/       kind cluster "plc": development mode, components/postgres with a 1Gi volume
-  overlays/uat/         UAT: ConfigMap, LoadBalancer Service on port 8011, image set by CI,
+  overlays/uat/         UAT: ConfigMap, Service on 192.168.5.28:8011 (externalIPs), image set by CI,
                         components/postgres with a 5Gi volume
   overlays/prod/        production placeholder (TODOs only)
   argocd/               Argo CD Applications: meal-api-uat (auto-sync), meal-api-prod (manual, placeholder)
@@ -20,12 +20,12 @@ k8s/
 ```
 browser ──https──> 192.168.1.69  company reverse proxy: http -> https redirect, TLS ends here
                      │
-                     ├─ pnjp-datcom-uat.pnj.com.vn      ──http──> 192.168.5.28:8010  Service meal-web-public (LoadBalancer)
+                     ├─ pnjp-datcom-uat.pnj.com.vn      ──http──> 192.168.5.28:8010  Service meal-web-public (externalIPs)
                      │                                              └─> pod meal-web: nginx :8080
                      │                                                    ├─ /      -> Next.js 127.0.0.1:3000 (same pod)
                      │                                                    └─ /api/  -> meal-api-service:3001
                      │
-                     └─ pnjp-datcom-api-uat.pnj.com.vn  ──http──> 192.168.5.28:8011  Service meal-api-public (LoadBalancer)
+                     └─ pnjp-datcom-api-uat.pnj.com.vn  ──http──> 192.168.5.28:8011  Service meal-api-public (externalIPs)
                                                                     └─> pod meal-api :3001 (direct access, /api/openapi.json)
 
 namespace meal-uat:  meal-web, meal-web-service:8080, meal-api, meal-api-service:3001,
@@ -242,10 +242,11 @@ few times while PostgreSQL initialises its volume. Remove everything with
 
 1. **API domain**: we were given `pnjp-datcom-api-uat.com.vn`, which does not resolve;
    `pnjp-datcom-api-uat.pnj.com.vn` does and is used here. Which is right?
-2. **Publishing on 192.168.5.28:8010 / :8011**: what is the cluster (k3s, kubeadm, RKE2…) and its
-   LoadBalancer implementation (k3s ServiceLB, MetalLB with 192.168.5.28 in a pool, none)? If none,
-   should we use NodePort (is 8010/8011 in the node-port range?), a Gateway listener, or hostPort?
-   Only `overlays/uat/service-public.yaml` changes.
+2. **Publishing on 192.168.5.28:8010 / :8011**: the cluster has no LoadBalancer implementation (a
+   LoadBalancer Service stayed `<pending>`), so meal-web-public and meal-api-public use
+   `externalIPs: [192.168.5.28]`. Is 192.168.5.28 a cluster node, and does the cluster allow
+   externalIPs (no `DenyServiceExternalIPs`)? If not: NodePort (30000-32767, the proxy then targets
+   that port) or a route through the existing Traefik. Only `overlays/uat/service-public.yaml` changes.
 3. **Registry 192.168.5.28:5000**: do the cluster nodes trust it as an insecure (HTTP) registry for
    pulls (containerd `hosts.toml` / k3s `registries.yaml`)? Does it need credentials (push or pull)?
 4. **Self-hosted GitHub runner** inside the LAN: who hosts it, at repository or organisation level?
