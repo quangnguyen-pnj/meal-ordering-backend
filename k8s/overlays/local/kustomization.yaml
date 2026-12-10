@@ -1,6 +1,6 @@
 # Local kind cluster "plc" (kubectl context kind-plc; see D:\plc-frontend\kind-config.yml), in
 # development mode: mock Microsoft sign-in, mock DMP, fake time allowed, demo data seeded at start.
-# Runs its own PostgreSQL 17 (postgres.yaml). Development credentials only.
+# Runs its own PostgreSQL 17 (k8s/components/postgres). Development credentials only.
 #   docker build -t meal-api:local .
 #   kind load docker-image meal-api:local --name plc
 #   kubectl --context kind-plc create namespace meal-local
@@ -14,7 +14,9 @@ namespace: meal-local
 
 resources:
   - ../../base
-  - postgres.yaml
+
+components:
+  - ../../components/postgres
 
 images:
   - name: meal-api

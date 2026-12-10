@@ -7,8 +7,10 @@ the same namespace.
 ```
 k8s/
   base/                 Deployment meal-api (probes, resources, non-root), ClusterIP Service meal-api-service:3001
-  overlays/local/       kind cluster "plc": development mode, its own PostgreSQL 17 (StatefulSet + PVC)
-  overlays/uat/         UAT: ConfigMap, LoadBalancer Service on port 8011, image set by CI
+  components/postgres/  PostgreSQL 17 in the cluster (StatefulSet meal-postgres + PVC, Service meal-postgres:5432)
+  overlays/local/       kind cluster "plc": development mode, components/postgres with a 1Gi volume
+  overlays/uat/         UAT: ConfigMap, LoadBalancer Service on port 8011, image set by CI,
+                        components/postgres with a 5Gi volume
   overlays/prod/        production placeholder (TODOs only)
   argocd/               Argo CD Applications: meal-api-uat (auto-sync), meal-api-prod (manual, placeholder)
 ```
@@ -26,9 +28,13 @@ browser ──https──> 192.168.1.69  company reverse proxy: http -> https re
                      └─ pnjp-datcom-api-uat.pnj.com.vn  ──http──> 192.168.5.28:8011  Service meal-api-public (LoadBalancer)
                                                                     └─> pod meal-api :3001 (direct access, /api/openapi.json)
 
-namespace meal-uat:  meal-web, meal-web-service:8080, meal-api, meal-api-service:3001
-meal-api ──> company PostgreSQL (DATABASE_URL in Secret meal-api-secrets)
+namespace meal-uat:  meal-web, meal-web-service:8080, meal-api, meal-api-service:3001,
+                     meal-postgres (StatefulSet, PVC data-meal-postgres-0, Service meal-postgres:5432)
+meal-api ──DATABASE_URL (Secret meal-api-secrets)──> meal-postgres:5432
 ```
+
+The UAT database runs inside the cluster for now (`k8s/components/postgres`). Nobody backs it up
+automatically (see [Database](#database-uat)); move to a company PostgreSQL server when one exists.
 
 - Users only use the web domain. The browser calls the same-origin `/api`, which nginx sends to the
   API; Next.js calls the API server-side at `http://meal-api-service:3001` (`API_INTERNAL_URL`).
@@ -41,11 +47,13 @@ meal-api ──> company PostgreSQL (DATABASE_URL in Secret meal-api-secrets)
 
 ## First-time setup (UAT)
 
-Order matters: the Secret before the API, the API before the web.
+Order matters: the Secrets before the API, the API before the web.
 
 1. **Platform team checks** (see the open questions below): how Services are published on
-   192.168.5.28:8010/8011, whether the nodes can pull from the insecure registry 192.168.5.28:5000,
-   the UAT PostgreSQL database, and the Argo CD project and destination.
+   192.168.5.28:8010/8011, whether the nodes can pull from the insecure registry 192.168.5.28:5000
+   (and `postgres:17-alpine` from Docker Hub), that the cluster has a default StorageClass for the
+   database volume (`kubectl get storageclass` shows one marked `(default)`), and the Argo CD
+   project and destination.
 2. **Self-hosted runner** in the company LAN (below), registered for both repositories.
 3. **Repository settings** (Settings > Secrets and variables > Actions), in both repositories:
    variables `REGISTRY=192.168.5.28:5000` and `IMAGE_REPOSITORY=192.168.5.28:5000/meal-api` (here) /
@@ -55,40 +63,90 @@ Order matters: the Secret before the API, the API before the web.
 4. **First release**: push to main (or re-run the workflow). CI pushes `meal-api:uat-<sha7>` and
    commits the tag into `k8s/overlays/uat/kustomization.yaml`. Until then the overlay names the image
    tag `bootstrap`, which does not exist (pods would sit in ImagePullBackOff).
-5. **Namespace and Secret**:
+5. **Namespace and Secrets**:
    ```bash
    kubectl create namespace meal-uat
    ```
-   Then the Secret (next section).
+   Then the two Secrets (next section).
 6. **Argo CD** (https://pnjp-argocd-uat.pnj.com.vn): connect this repository (Settings >
    Repositories), then New App > Edit as YAML with `k8s/argocd/meal-api-uat.yaml`. Then the same
    for the web with meal-ordering-frontend's `k8s/argocd/meal-web-uat.yaml`.
 7. Check: `https://pnjp-datcom-api-uat.pnj.com.vn/api/health` answers `{"status":"ok"}`, and
    `https://pnjp-datcom-uat.pnj.com.vn` shows the sign-in page.
 
-### Secret meal-api-secrets
+### Secrets meal-postgres and meal-api-secrets
 
-Never in Git. Write the values into a file **outside the repository** (so they stay out of the shell
-history), create the Secret, then delete the file:
+Never in Git, and Argo CD does not manage them (it never prunes or overwrites them). Until both
+exist in `meal-uat`, the pods stay in `CreateContainerConfigError: secret "..." not found`; once
+they exist, the kubelet starts the pods by itself within a minute or two.
+
+Run this on a Linux or macOS shell (Git Bash works) with `kubectl` pointed at the UAT cluster. The
+values go into files **outside the repository** (so they stay out of the shell history and Git),
+and the files are deleted afterwards:
 
 ```bash
-cat > /tmp/meal-api-secrets.env <<'EOF'
-SESSION_SECRET=<64 hex characters: openssl rand -hex 32>
+# Hex only: safe inside a URL, so DATABASE_URL needs no escaping.
+DB_PASSWORD=$(openssl rand -hex 24)
+
+cat > /tmp/meal-postgres.env <<EOF
+POSTGRES_USER=meal
+POSTGRES_PASSWORD=${DB_PASSWORD}
+POSTGRES_DB=meal
+EOF
+
+cat > /tmp/meal-api-secrets.env <<EOF
+SESSION_SECRET=$(openssl rand -hex 32)
+DATABASE_URL=postgresql://meal:${DB_PASSWORD}@meal-postgres:5432/meal?schema=public
 ENTRA_TENANT_ID=<tenant id of the Entra app registration>
 ENTRA_CLIENT_ID=<client id>
 ENTRA_CLIENT_SECRET=<client secret>
-DATABASE_URL=postgresql://<user>:<password>@<host>:5432/<database>?schema=public
-DMP_SERVICE_EMAIL=<DMP service account, empty while DMP_MODE=mock>
-DMP_SERVICE_PASSWORD=<DMP service account password, empty while DMP_MODE=mock>
-SEED_INITIAL_PIN=<6 digits; unused in production, where the seed refuses to run>
+DMP_SERVICE_EMAIL=
+DMP_SERVICE_PASSWORD=
+SEED_INITIAL_PIN=
 EOF
+# Replace the three <...> Entra values in /tmp/meal-api-secrets.env with a text editor first.
+
+kubectl -n meal-uat create secret generic meal-postgres --from-env-file=/tmp/meal-postgres.env
 kubectl -n meal-uat create secret generic meal-api-secrets --from-env-file=/tmp/meal-api-secrets.env
-rm /tmp/meal-api-secrets.env
+rm /tmp/meal-postgres.env /tmp/meal-api-secrets.env
+unset DB_PASSWORD
 ```
 
-To change a value: `kubectl -n meal-uat delete secret meal-api-secrets`, create it again, then
-`kubectl -n meal-uat rollout restart deployment/meal-api` (a Secret change does not restart pods).
-Argo CD does not manage this Secret, so it never prunes or overwrites it.
+- `ENTRA_*` are required: UAT runs with `NODE_ENV=production` and `ENTRA_MODE=oidc`, and the API
+  refuses to start without them (mock sign-in is not allowed in production).
+- `DMP_SERVICE_*` stay empty while `DMP_MODE=mock`; `SEED_INITIAL_PIN` is unused in production.
+- The database user, password and name must be the same in both Secrets.
+
+To change a value in meal-api-secrets: `kubectl -n meal-uat delete secret meal-api-secrets`, create
+it again, then `kubectl -n meal-uat rollout restart deployment/meal-api` (a Secret change does not
+restart pods).
+
+**meal-postgres is read once.** PostgreSQL creates the user and database from it only on its first
+start, when the volume is empty. Changing the Secret later does not change the database password;
+change it in PostgreSQL (`ALTER USER meal PASSWORD '...'` through `kubectl exec`), then in both
+Secrets.
+
+### Database (UAT)
+
+PostgreSQL 17 runs in `meal-uat` as the StatefulSet `meal-postgres`, data on the PVC
+`data-meal-postgres-0` (5Gi, the cluster's default StorageClass). Argo CD applies it in sync wave -1
+and waits until it is ready before it starts meal-api, whose Flyway then creates every table on the
+first start. Nothing to run by hand.
+
+- **The data survives** pod restarts, redeploys and even deleting the Argo CD app: nobody but a
+  person running `kubectl delete pvc` removes the PVC.
+- **No automatic backup.** Take one before anything risky:
+  ```bash
+  kubectl -n meal-uat exec meal-postgres-0 -- pg_dump -U meal -d meal --format=custom > meal-uat.dump
+  ```
+  Restore into an empty database with `pg_restore`. TODO(platform): a scheduled backup, or a company
+  PostgreSQL server.
+- **A PVC stuck in Pending** means the cluster has no default StorageClass. Ask the platform team
+  for one, or set `storageClassName` in `k8s/components/postgres/postgres.yaml`.
+- **Moving to a company server later**: take a `pg_dump`, restore it there, set `DATABASE_URL` in
+  meal-api-secrets to the new server, and remove `components/postgres` from the UAT overlay. No code
+  change.
+- **Look inside**: `kubectl -n meal-uat exec -it meal-postgres-0 -- psql -U meal -d meal`.
 
 The non-secret settings are in `overlays/uat/kustomization.yaml` (`configMapGenerator`); a change
 there gets a new ConfigMap name and rolls the pods by itself.
@@ -194,8 +252,10 @@ few times while PostgreSQL initialises its volume. Remove everything with
 5. **Argo CD**: which project, and which destination cluster (is UAT the cluster Argo CD runs in)?
    May an Application create its namespace (`CreateNamespace=true`)?
 6. **Namespace naming**: is `meal-uat` (both apps in one namespace) acceptable?
-7. **UAT PostgreSQL**: which server and database, who creates the user, and how is it backed up?
-   PostgreSQL 17 is what the API is tested with.
+7. **UAT PostgreSQL**: UAT runs its own PostgreSQL in the cluster for now. Is there a default
+   StorageClass, and is its storage durable (not a node's local disk that disappears with the
+   node)? Is there a company PostgreSQL server (version 17) with backups to move to, and who
+   creates the user?
 8. **Secret management**: plain `kubectl create secret` for now. Sealed Secrets, External Secrets or
    SOPS?
 9. **Forwarded headers**: does the proxy at 192.168.1.69 send `X-Forwarded-Proto: https` and

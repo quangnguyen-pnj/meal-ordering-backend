@@ -5,8 +5,12 @@
 # The release job of .github/workflows/ci.yml rewrites `images:` on every push to main.
 # Do not edit newName/newTag by hand.
 #
-# Before the first sync, create the Secret meal-api-secrets in meal-uat (k8s/README.md): the API
-# does not start without it.
+# The database is PostgreSQL 17 inside meal-uat (k8s/components/postgres), with a 5Gi volume.
+# TODO(platform): move to a company PostgreSQL server when one is available (backups, monitoring):
+# remove the component below and point DATABASE_URL at that server; no code change.
+#
+# Before the first sync, create the Secrets meal-postgres and meal-api-secrets in meal-uat
+# (k8s/README.md, "Secrets"): without them the pods stay in CreateContainerConfigError.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -15,6 +19,27 @@ namespace: meal-uat
 resources:
   - ../../base
   - service-public.yaml
+
+components:
+  - ../../components/postgres
+
+patches:
+  # UAT data outgrows the local overlay's 1Gi volume and 512Mi memory limit.
+  - target:
+      kind: StatefulSet
+      name: meal-postgres
+    patch: |-
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: 5Gi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            memory: 1Gi
 
 images:
   - name: meal-api
@@ -56,8 +81,7 @@ configMapGenerator:
       - SEED_ON_START=false
 
 # TODO(platform): if the registry 192.168.5.28:5000 needs credentials for pulls, create the pull
-# secret in meal-uat (k8s/README.md) and uncomment this patch.
-# patches:
+# secret in meal-uat (k8s/README.md) and add this to `patches:` above.
 #   - target:
 #       kind: Deployment
 #       name: meal-api
