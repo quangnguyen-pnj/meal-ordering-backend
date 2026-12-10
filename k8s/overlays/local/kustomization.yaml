@@ -1,0 +1,61 @@
+# Local kind cluster "plc" (kubectl context kind-plc; see D:\plc-frontend\kind-config.yml), in
+# development mode: mock Microsoft sign-in, mock DMP, fake time allowed, demo data seeded at start.
+# Runs its own PostgreSQL 17 (postgres.yaml). Development credentials only.
+#   docker build -t meal-api:local .
+#   kind load docker-image meal-api:local --name plc
+#   kubectl --context kind-plc create namespace meal-local
+#   kubectl --context kind-plc apply -k k8s/overlays/local
+# The web (meal-ordering-frontend, its k8s/overlays/local) serves it on http://meal.localhost:8082.
+# Full walkthrough: k8s/README.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: meal-local
+
+resources:
+  - ../../base
+  - postgres.yaml
+
+images:
+  - name: meal-api
+    newName: meal-api
+    newTag: local
+
+configMapGenerator:
+  - name: meal-api-config
+    literals:
+      - NODE_ENV=development
+      - TZ=Asia/Ho_Chi_Minh
+      - API_PORT=3001
+      - APP_BASE_URL=http://meal.localhost:8082
+      - SESSION_TTL_HOURS=12
+      - COOKIE_SECURE=false
+      - CLOCK_FAKE_ENABLED=true
+      - FLYWAY_BASELINE_ON_MIGRATE=false
+      - JOBS_ENABLED=true
+      - API_DOCS_ENABLED=true
+      - FIRST_SYSTEM_ADMIN_CODE=PNJP000004
+      - ENTRA_MODE=mock
+      - ENTRA_REDIRECT_URI=http://meal.localhost:8082/api/auth/entra/callback
+      - DMP_MODE=mock
+      - DMP_MOCK_SCENARIO=on-time
+      - SEED_ON_START=true
+
+# Development values only (the same as .env.example and docker-compose.yml). UAT and production
+# create meal-api-secrets by hand (k8s/README.md).
+secretGenerator:
+  - name: meal-api-secrets
+    literals:
+      - SESSION_SECRET=change-me-dev-only-change-me-dev-only
+      - DATABASE_URL=postgresql://meal:meal_dev_password@meal-postgres:5432/meal?schema=public
+      - SEED_INITIAL_PIN=123456
+      - ENTRA_TENANT_ID=
+      - ENTRA_CLIENT_ID=
+      - ENTRA_CLIENT_SECRET=
+      - DMP_SERVICE_EMAIL=
+      - DMP_SERVICE_PASSWORD=
+  - name: meal-postgres
+    literals:
+      - POSTGRES_USER=meal
+      - POSTGRES_PASSWORD=meal_dev_password
+      - POSTGRES_DB=meal

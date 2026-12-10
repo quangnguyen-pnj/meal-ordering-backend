@@ -10,3 +10,5 @@
 .pg-data
 docs
 *.md
+k8s
+.github

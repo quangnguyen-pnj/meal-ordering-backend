@@ -16,6 +16,9 @@ The API is Java (`apps/api`) since J3; checks name its tests (`apps/api/meal-api
 - [ ] **No API answer is cached:** `Cache-Control: no-store`, `nosniff`, no `X-Powered-By` (`SecurityHeadersFilter`, `HttpBasicsTest`, `SecretsTest`).
 - [ ] **The session token stays in the httpOnly cookie,** never in a response body, `localStorage` or a URL (`AuthFlowTest`).
 - [ ] **Nothing secret is committed;** `.env.example` holds placeholders only.
+- [ ] **Kubernetes secrets stay out of Git.** The API's `meal-api-secrets` is created by hand in each namespace (`k8s/README.md`); only the local kind overlay generates one, with the development values of `.env.example`. The workflows read registry credentials from optional repository secrets and never print them.
+- [ ] **The API knows the browser used HTTPS behind the TLS-terminating proxy.** nginx passes the proxy's `X-Forwarded-Proto`/`X-Forwarded-Host` on (falling back to `$scheme`/`$host`), and Tomcat's RemoteIpValve trusts them only from private addresses (Spring Boot defaults). A client inside the LAN that bypasses the proxy can claim https, which only changes how the API sees the request: cookies are `Secure` from `COOKIE_SECURE`, and redirects are relative. Check: `curl -H 'X-Forwarded-Proto: https' <nginx>/api/openapi.json` (API docs on) lists an `https://` server.
+- [ ] **The pods run as non-root** with a read-only root filesystem, no capabilities and no service-account token (`k8s/base/deployment.yaml` in both repositories).
 
 ## Access
 

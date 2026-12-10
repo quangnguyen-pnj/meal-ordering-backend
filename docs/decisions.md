@@ -818,3 +818,16 @@ A design review of `/admin/reconciliation` with the product owner. Only the web 
 - **Copy:** "(BR-34)" removed from the two held-cutoff texts that people read (`adminToday.sync.cutoff.HELD_*`).
 - **Not done:** a card list for the per-meal table on phones; the admins work on desktop, so the table keeps its sideways scroll.
 - Tests: `reconciliation-screen.test.tsx` (one badge and the threshold line, the difference with its percentage, forecast → actual, canteen subtotals and total, case order, grey tier and filter, held cutoff before the click, re-run hidden after the deadline, the adjustment dialog's deltas and caterer tick, number formatting).
+
+## Deployment: Kubernetes, GitHub Actions and Argo CD (2026-12-10)
+
+Both repositories deploy to the company UAT cluster as Docker images through GitOps: GitHub Actions builds and pushes the image, then commits its tag into a Kustomize overlay; Argo CD applies the overlay. Full guide: `k8s/README.md` of each repository (the backend's holds the open questions for the platform team).
+
+- **Layout copied from the PLC frontend:** `k8s/base`, `k8s/overlays/{local,uat,prod}`, `k8s/argocd`. Both apps share the namespace `meal-uat`, so the web reaches the API at `meal-api-service:3001`.
+- **UAT follows main:** neither repository has a develop branch. A push to main releases `uat-<sha7>`; a `v*` tag on main releases `prod-<tag>` into the production overlay, which Argo CD syncs only by hand. Production is a placeholder until its details exist.
+- **Self-hosted runner for releases:** the registry (192.168.5.28:5000, plain HTTP) is a LAN address. Pull-request checks stay on GitHub-hosted runners.
+- **Same-origin `/api` kept:** the meal-web pod runs Next.js and nginx (`docker/nginx.conf`, as a ConfigMap) side by side, like Docker Compose. One web image for every environment (no `NEXT_PUBLIC_*`).
+- **TLS ends at the company proxy (192.168.1.69).** nginx now passes on the incoming `X-Forwarded-Proto`/`X-Forwarded-Host` and falls back to its own values without a proxy, so the API sees https. nginx listens on 8080 so it can run as non-root; Compose maps `NGINX_PORT` to 8080.
+- **Probes:** the API's readiness is `GET /api/health` (it runs `SELECT 1`), liveness only checks the port, so a database outage stops traffic without restarting the API; a startup probe allows 5 minutes for the JVM and Flyway.
+- **Exposure on 192.168.5.28:8010/8011** is a LoadBalancer Service per app in the UAT overlay, kept apart from the ClusterIP Service, until the platform team says how the cluster publishes ports.
+- **UAT keeps `DMP_MODE=mock`** until the DMP service account, URL and company code exist (Q1); with `NODE_ENV=production` the seed does not run, so UAT data needs a bootstrap decision (open question in `k8s/README.md`).

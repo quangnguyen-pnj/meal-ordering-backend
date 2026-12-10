@@ -1,0 +1,21 @@
+# Argo CD Application for production: PLACEHOLDER (no production details yet; see
+# k8s/overlays/prod). No `automated` block: a person reviews the diff in Argo CD and presses Sync.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: meal-api-prod
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default # TODO(prod): the Argo CD project for this team
+  source:
+    repoURL: https://github.com/project-pnjp/meal-ordering-backend.git # TODO: confirm
+    targetRevision: main
+    path: k8s/overlays/prod
+  destination:
+    server: https://kubernetes.default.svc # TODO(prod): the production cluster
+    namespace: meal-prod # TODO(prod): confirm
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true

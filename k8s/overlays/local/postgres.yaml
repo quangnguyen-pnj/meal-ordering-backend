@@ -1,0 +1,91 @@
+# PostgreSQL 17 for the local overlay only (UAT and production use a company server through
+# DATABASE_URL). Data survives pod restarts in the PVC; `kubectl delete -k` removes it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: meal-postgres
+  labels:
+    app: meal-postgres
+spec:
+  selector:
+    app: meal-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: meal-postgres
+  labels:
+    app: meal-postgres
+spec:
+  serviceName: meal-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: meal-postgres
+  template:
+    metadata:
+      labels:
+        app: meal-postgres
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70 # "postgres" in postgres:17-alpine
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          envFrom:
+            - secretRef:
+                name: meal-postgres
+          env:
+            - name: TZ
+              value: Asia/Ho_Chi_Minh
+            # A subdirectory: the volume root may hold lost+found.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: [sh, -c, 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: [sh, -c, 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+      volumes:
+        - name: run
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Gi
