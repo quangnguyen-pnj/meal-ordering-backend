@@ -1,6 +1,6 @@
 # In-cluster address of the API: the web's nginx sends /api/ here and Next.js calls it server-side
 # (API_UPSTREAM / API_INTERNAL_URL of meal-ordering-frontend, same namespace). Exposure outside the
-# cluster (a LoadBalancer on port 8011 in UAT) lives in each overlay.
+# cluster (externalIPs 192.168.5.28:8011 in UAT) lives in each overlay.
 apiVersion: v1
 kind: Service
 metadata:
