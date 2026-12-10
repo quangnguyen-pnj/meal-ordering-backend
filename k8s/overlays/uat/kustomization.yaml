@@ -1,0 +1,68 @@
+# UAT API: https://pnjp-datcom-api-uat.pnj.com.vn (direct access, API docs) and, for users, the
+# same-origin /api of https://pnjp-datcom-uat.pnj.com.vn through the web's nginx.
+#   company proxy 192.168.1.69 (TLS) -> http://192.168.5.28:8011 (meal-api-public below) -> meal-api
+# Synced by the Argo CD app in k8s/argocd/meal-api-uat.yaml (branch main, automatic sync).
+# The release job of .github/workflows/ci.yml rewrites `images:` on every push to main.
+# Do not edit newName/newTag by hand.
+#
+# Before the first sync, create the Secret meal-api-secrets in meal-uat (k8s/README.md): the API
+# does not start without it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: meal-uat
+
+resources:
+  - ../../base
+  - service-public.yaml
+
+images:
+  - name: meal-api
+    newName: 192.168.5.28:5000/meal-api
+    # "bootstrap" does not exist in the registry: the first release from CI replaces it.
+    newTag: bootstrap
+
+configMapGenerator:
+  - name: meal-api-config
+    literals:
+      # production: the API refuses mock sign-in, fake time, the example SESSION_SECRET and
+      # COOKIE_SECURE=false, and the seed refuses to run.
+      - NODE_ENV=production
+      - TZ=Asia/Ho_Chi_Minh
+      - API_PORT=3001
+      # Users reach the API through the web's origin (same-origin /api).
+      - APP_BASE_URL=https://pnjp-datcom-uat.pnj.com.vn
+      - SESSION_TTL_HOURS=12
+      # TLS ends at the company proxy; nginx passes its X-Forwarded-Proto on (docker/nginx.conf of
+      # meal-ordering-frontend), so cookies are Secure and the browser only sends them over https.
+      - COOKIE_SECURE=true
+      - CLOCK_FAKE_ENABLED=false
+      - FLYWAY_BASELINE_ON_MIGRATE=false
+      - JOBS_ENABLED=true
+      # UAT only: /api/openapi.json on the API domain. Never in production.
+      - API_DOCS_ENABLED=true
+      # TODO: confirm the employee code of the first system admin for UAT (.env.example's value).
+      - FIRST_SYSTEM_ADMIN_CODE=PNJP000004
+      - ENTRA_MODE=oidc
+      # TODO(open question): confirm this exact URI is registered in the Entra app registration.
+      - ENTRA_REDIRECT_URI=https://pnjp-datcom-uat.pnj.com.vn/api/auth/entra/callback
+      # TODO(BR-60, Q1): DMP stays on the mock until the DMP service account, the DMP UAT base URL
+      # and PNJP Go Vap's company code exist (docs/demo-p3.md, docs/open-questions.md Q1). Then set
+      # DMP_MODE=http, DMP_BASE_URL, DMP_COMPANY_CODE here and DMP_SERVICE_EMAIL /
+      # DMP_SERVICE_PASSWORD in meal-api-secrets: the API refuses to start in http mode without them.
+      - DMP_MODE=mock
+      - DMP_MOCK_SCENARIO=on-time
+      # Must stay false: the seed refuses to run in production and the API would not start.
+      - SEED_ON_START=false
+
+# TODO(platform): if the registry 192.168.5.28:5000 needs credentials for pulls, create the pull
+# secret in meal-uat (k8s/README.md) and uncomment this patch.
+# patches:
+#   - target:
+#       kind: Deployment
+#       name: meal-api
+#     patch: |-
+#       - op: add
+#         path: /spec/template/spec/imagePullSecrets
+#         value:
+#           - name: registry-credentials

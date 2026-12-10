@@ -1,0 +1,15 @@
+# Base for every environment. Overlays set the namespace, the image (`images:`), the meal-api-config
+# ConfigMap and how the Service is exposed. The Secret meal-api-secrets is never in Git outside the
+# local overlay (development values only).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - pairs:
+      app.kubernetes.io/name: meal-api
+      app.kubernetes.io/part-of: meal-ordering
+    includeSelectors: false
+
+resources:
+  - deployment.yaml
+  - service.yaml
