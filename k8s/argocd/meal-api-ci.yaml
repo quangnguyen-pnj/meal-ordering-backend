@@ -1,0 +1,26 @@
+# Argo CD Application for meal-api's in-cluster CI/CD (k8s/ci): the CronWorkflow that polls Git and
+# the WorkflowTemplate that tests, builds, pushes and updates k8s/overlays/uat. Create it after Argo
+# Workflows is installed (its CRDs) and the Secret meal-ci-git exists (k8s/README.md, "CI/CD in the
+# cluster").
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: meal-api-ci
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default # TODO(platform): the Argo CD project for this team
+  source:
+    repoURL: https://github.com/project-pnjp/meal-ordering-backend.git
+    targetRevision: main
+    path: k8s/ci
+  destination:
+    server: https://kubernetes.default.svc # TODO(platform): the UAT cluster if Argo CD runs elsewhere
+    namespace: meal-ci
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

@@ -1,7 +1,7 @@
 # Production: PLACEHOLDER. No production details exist yet (domains, cluster, registry, database,
 # exposure, Entra registration). Synced by the Argo CD app in k8s/argocd/meal-api-prod.yaml (branch
-# main, manual sync). The release job of .github/workflows/ci.yml rewrites `images:` when a release
-# tag (v*) is pushed.
+# main, manual sync). TODO(prod): nothing builds production images yet; the in-cluster CI (k8s/ci)
+# only releases UAT. Set `images:` by hand or extend k8s/ci when production exists.
 # TODO(prod): fill in everything marked TODO before creating the Argo CD app.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
