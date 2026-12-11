@@ -12,7 +12,8 @@ k8s/
   overlays/uat/         UAT: ConfigMap, Service on 192.168.5.28:8011 (externalIPs), image set by CI,
                         components/postgres with a 5Gi volume
   overlays/prod/        production placeholder (TODOs only)
-  argocd/               Argo CD Applications: meal-api-uat (auto-sync), meal-api-prod (manual, placeholder)
+  ci/                   in-cluster CI/CD (Argo Workflows): CronWorkflow meal-api-ci, WorkflowTemplate meal-api-release
+  argocd/               Argo CD Applications: meal-api-uat and meal-api-ci (auto-sync), meal-api-prod (manual, placeholder)
   jobs/                 one-off Jobs run by hand, never by Argo CD: seed-demo-data.yaml (fake UAT data)
 ```
 
@@ -55,24 +56,18 @@ Order matters: the Secrets before the API, the API before the web.
    (and `postgres:17-alpine` from Docker Hub), that the cluster has a default StorageClass for the
    database volume (`kubectl get storageclass` shows one marked `(default)`), and the Argo CD
    project and destination.
-2. **Self-hosted runner** in the company LAN (below), registered for both repositories.
-3. **Repository settings** (Settings > Secrets and variables > Actions), in both repositories:
-   variables `REGISTRY=192.168.5.28:5000` and `IMAGE_REPOSITORY=192.168.5.28:5000/meal-api` (here) /
-   `192.168.5.28:5000/meal-web` (frontend); secrets `REGISTRY_USERNAME`/`REGISTRY_PASSWORD` only if
-   the registry needs a login. Environments `uat` and `production` are created automatically on the
-   first run; add required reviewers to `production` if wanted.
-4. **First release**: push to main (or re-run the workflow). CI pushes `meal-api:uat-<sha7>` and
-   commits the tag into `k8s/overlays/uat/kustomization.yaml`. Until then the overlay names the image
-   tag `bootstrap`, which does not exist (pods would sit in ImagePullBackOff).
-5. **Namespace and Secrets**:
+2. **CI/CD in the cluster** (below): Argo Workflows, the Secret `meal-ci-git`, and the Argo CD apps
+   `meal-api-ci` / `meal-web-ci`. Their first runs push `meal-api:uat-<sha7>` / `meal-web:uat-<sha7>`
+   and commit the tags into the UAT overlays.
+3. **Namespace and Secrets**:
    ```bash
    kubectl create namespace meal-uat
    ```
    Then the two Secrets (next section).
-6. **Argo CD** (https://pnjp-argocd-uat.pnj.com.vn): connect this repository (Settings >
+4. **Argo CD** (https://pnjp-argocd-uat.pnj.com.vn): connect this repository (Settings >
    Repositories), then New App > Edit as YAML with `k8s/argocd/meal-api-uat.yaml`. Then the same
    for the web with meal-ordering-frontend's `k8s/argocd/meal-web-uat.yaml`.
-7. Check: `https://pnjp-datcom-api-uat.pnj.com.vn/api/health` answers `{"status":"ok"}`, and
+5. Check: `https://pnjp-datcom-api-uat.pnj.com.vn/api/health` answers `{"status":"ok"}`, and
    `https://pnjp-datcom-uat.pnj.com.vn` shows the sign-in page.
 
 ### Secrets meal-postgres and meal-api-secrets
@@ -216,44 +211,88 @@ kubectl -n meal-uat create secret docker-registry registry-credentials \
 
 and uncomment the `imagePullSecrets` patch in both UAT overlays.
 
-## Self-hosted GitHub runner
+## CI/CD in the cluster
 
-GitHub-hosted runners cannot reach 192.168.5.28:5000, so the release job runs on a runner inside the
-company network. Pull-request checks stay on `ubuntu-latest`; only pushes to main and `v*` tags use
-the self-hosted runner, so code from a fork's pull request never runs on it.
+There is no GitHub Actions. Tests, image builds and releases run **inside the UAT cluster** with
+[Argo Workflows](https://argoproj.github.io/workflows/), so moving the source to another Git host
+(GitLab, Gitea, Azure DevOps...) only changes a URL and a token. The cluster **polls** Git every
+3 minutes over HTTPS: the Git host never has to call into the company network (a webhook would need
+a public address for the cluster).
 
-1. A Linux x64 machine in the LAN that reaches `http://192.168.5.28:5000/v2/` and github.com, with
-   Docker Engine, git and curl. Check the registry: `curl http://192.168.5.28:5000/v2/_catalog`.
-2. Docker must allow the plain-HTTP registry. `/etc/docker/daemon.json`:
-   ```json
-   { "insecure-registries": ["192.168.5.28:5000"] }
+```
+k8s/ci/ (deployed by the Argo CD app meal-api-ci into namespace meal-ci; the web has the same in its repo)
+  CronWorkflow meal-api-ci       every 3 minutes, one run at a time
+  WorkflowTemplate meal-api-release
+    plan    newest commit of main that changes the image (k8s/, docs/, *.md, .github ignored);
+            is 192.168.5.28:5000/meal-api:uat-<sha7> there?  does k8s/overlays/uat name it?
+    test    ./mvnw -B verify                     only when the image is missing
+    build   BuildKit rootless: build + push uat-<sha7> (layer cache in the registry, tag buildcache)
+    deploy  newTag in k8s/overlays/uat, commit "chore(deploy): meal-api uat -> uat-<sha7> [skip ci]",
+            push to main  ─> Argo CD meal-api-uat syncs ─> rolling update (Flyway migrates)
+  ConfigMap meal-api-ci          Git URL and branch, registry, image name, overlay, ignored paths
+  PVC meal-api-ci-cache          Maven downloads between runs
+```
+
+A run with nothing new ends after `plan` (one pod of a few seconds). Every decision comes from the
+registry and Git, so a failed or repeated run is safe; the overlay commit changes only `k8s/`, so it
+never triggers a build. A failing test or build stops the run: nothing is pushed or deployed.
+
+### Setup (once, with the platform team)
+
+1. **Argo Workflows** (v4.1.7, cluster-wide, namespace `argo`), unless the cluster already has it:
+   ```bash
+   kubectl create namespace argo
+   kubectl apply --server-side -n argo -f https://github.com/argoproj/argo-workflows/releases/download/v4.1.7/install.yaml
    ```
-   then `sudo systemctl restart docker`. (The workflow also tells BuildKit, which pushes from its own
-   container, through `buildkitd-config-inline`.)
-3. Register it: Settings > Actions > Runners > New self-hosted runner (or at the organisation, then
-   give both repositories access to its runner group), and follow the commands shown there. The
-   default labels `self-hosted`, `Linux`, `X64` match the workflow's `["self-hosted","linux"]`.
-   Run it as a service (`sudo ./svc.sh install && sudo ./svc.sh start`) as a user in the `docker` group.
-4. Different labels? Set the repository variable `RELEASE_RUNNER_LABELS`, e.g.
-   `["self-hosted","linux","pnjp-lan"]`. It is the only place to change.
+   Its UI (`argo-server`) shows every run and its logs: `kubectl -n argo port-forward svc/argo-server
+   2746` then https://localhost:2746 (TODO(platform): login mode and how the team reaches it).
+2. **Pulls from Docker Hub and quay.io**: the steps use `alpine/git:v2.54.0`,
+   `eclipse-temurin:25-jdk-noble`, `node:22-bookworm-slim`, `moby/buildkit:v0.35.1-rootless`, and Argo's
+   own `quay.io/argoproj/*`. Mirror them into 192.168.5.28:5000 if the nodes cannot reach the Internet.
+3. **BuildKit rootless** needs seccomp and AppArmor *Unconfined* for its own container (it builds
+   without privileges or a Docker daemon). If a Pod Security policy forbids that in `meal-ci`, the
+   platform team must allow it there.
+4. **Git token**: one token (or deploy key turned token) that can **read and push** both
+   repositories: on GitHub a fine-grained token with *Contents: read and write* on
+   meal-ordering-backend and meal-ordering-frontend. If main is protected, allow this account to
+   push. Then:
+   ```bash
+   kubectl create namespace meal-ci
+   read -rs GIT_TOKEN   # paste the token, Enter (not echoed, not in the shell history)
+   kubectl -n meal-ci create secret generic meal-ci-git --from-literal=username=<account> --from-literal=token="$GIT_TOKEN"
+   unset GIT_TOKEN
+   ```
+   Registry with a login? Also `kubectl -n meal-ci create secret generic meal-ci-registry
+   --from-file=config.json=<a Docker config.json with the auth for 192.168.5.28:5000>`.
+5. **Argo CD**: create the apps `k8s/argocd/meal-api-ci.yaml` (here) and `k8s/argocd/meal-web-ci.yaml`
+   (frontend). The first runs start within 3 minutes.
 
-## How a release flows
+### Day to day
 
-```
-push to main ─> CI: ./mvnw -B verify (ubuntu-latest)
-             └> release (self-hosted): docker build ─> push 192.168.5.28:5000/meal-api:uat-<sha7>
-                ─> yq writes newTag into k8s/overlays/uat/kustomization.yaml
-                ─> commit "chore(deploy): meal-api uat -> uat-<sha7> [skip ci]" to main (GITHUB_TOKEN)
-                ─> Argo CD meal-api-uat sees the commit and syncs (automated, prune, selfHeal)
-                ─> rolling update: new pod starts (Flyway migrates), becomes ready, old pod stops
-
-git tag v1.2.0 on a main commit && git push origin v1.2.0
-             ─> same build, image prod-v1.2.0, k8s/overlays/prod on main
-             ─> Argo CD meal-api-prod shows OutOfSync; a person reviews the diff and presses Sync
-```
+- **Release**: merge to main. About 10 minutes later (tests ~6, build ~4 on a warm cache) the new
+  image runs in UAT. Follow it in the Argo Workflows UI, or
+  `kubectl -n meal-ci get workflows` and `kubectl -n meal-ci logs <pod> -c main`.
+- **Run now** instead of waiting for the poll:
+  ```bash
+  kubectl -n meal-ci create -f - <<'EOF'
+  apiVersion: argoproj.io/v1alpha1
+  kind: Workflow
+  metadata: {generateName: meal-api-release-}
+  spec: {workflowTemplateRef: {name: meal-api-release}}
+  EOF
+  ```
+- **Roll back**: revert the overlay commit on main (or set `newTag` to an older `uat-<sha7>`).
+  The pipeline does not undo it: it only deploys when the newest code commit changes.
+- **Pause CI**: add `suspend: true` to `k8s/ci/cron-workflow.yaml` and push.
+- **Moving the source** to another Git host: change `GIT_REPO_URL` in `k8s/ci/kustomization.yaml`,
+  recreate `meal-ci-git` with a token from the new host, and point the Argo CD apps at the new URL.
+- **Production** is not built yet (TODO(prod)): `overlays/prod` is a placeholder.
 
 Commits that only touch `k8s/`, `docs/` or Markdown build nothing; Argo CD applies manifest changes
-directly. Roll back by reverting the overlay commit (or pointing `newTag` at an older image) on main.
+directly.
+
+There are no pull-request checks any more: tests run after the merge, before the image is built.
+Run `./mvnw verify` locally before merging.
 
 ## Replicas
 
@@ -305,7 +344,9 @@ few times while PostgreSQL initialises its volume. Remove everything with
    that port) or a route through the existing Traefik. Only `overlays/uat/service-public.yaml` changes.
 3. **Registry 192.168.5.28:5000**: do the cluster nodes trust it as an insecure (HTTP) registry for
    pulls (containerd `hosts.toml` / k3s `registries.yaml`)? Does it need credentials (push or pull)?
-4. **Self-hosted GitHub runner** inside the LAN: who hosts it, at repository or organisation level?
+4. **In-cluster CI**: may we install Argo Workflows (CRDs, namespace `argo`) and run BuildKit
+   rootless (seccomp/AppArmor Unconfined) in `meal-ci`? Can the nodes reach github.com, Docker Hub,
+   quay.io, Maven Central and the npm registry, or do we need mirrors/a proxy?
 5. **Argo CD**: which project, and which destination cluster (is UAT the cluster Argo CD runs in)?
    May an Application create its namespace (`CreateNamespace=true`)?
 6. **Namespace naming**: is `meal-uat` (both apps in one namespace) acceptable?
@@ -319,10 +360,10 @@ few times while PostgreSQL initialises its volume. Remove everything with
    `X-Forwarded-Host` (and keep `Host`)? Without `X-Forwarded-Proto` the API sees plain http.
 10. **Entra**: is `https://pnjp-datcom-uat.pnj.com.vn/api/auth/entra/callback` registered as a redirect
     URI of the app registration (tenant, client id and secret go into the Secret)?
-11. **Branch protection**: may `github-actions[bot]` push the overlay commit to main? If main is
-    protected, allow it (or move manifests to a separate branch/repository).
+11. **Branch protection**: may the CI account (Secret `meal-ci-git`) push the overlay commit to main?
+    If main is protected, allow it (or move manifests to a separate branch/repository).
 12. **Repository URLs**: the clones point at personal forks (`quangnguyen-pnj/...`). Argo CD and the
-    runner should use the organisation repositories (assumed `project-pnjp/meal-ordering-*`).
+    CI use the organisation repositories (assumed `project-pnjp/meal-ordering-*`).
 13. **Production**: domains, cluster, registry, database, exposure, Entra registration. Everything in
     `overlays/prod` and `argocd/*-prod.yaml` is a placeholder.
 14. **UAT data**: with `NODE_ENV=production` the seed refuses to run, so UAT starts with an empty

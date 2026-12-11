@@ -1,0 +1,27 @@
+# The identity of meal-api's workflow pods. Argo Workflows' executor only needs to report each
+# step's result (WorkflowTaskResult); the pods get no other access to the Kubernetes API.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: meal-api-ci
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: meal-api-ci
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflowtaskresults]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: meal-api-ci
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: meal-api-ci
+subjects:
+  - kind: ServiceAccount
+    name: meal-api-ci

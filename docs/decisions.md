@@ -831,3 +831,15 @@ Both repositories deploy to the company UAT cluster as Docker images through Git
 - **Probes:** the API's readiness is `GET /api/health` (it runs `SELECT 1`), liveness only checks the port, so a database outage stops traffic without restarting the API; a startup probe allows 5 minutes for the JVM and Flyway.
 - **Exposure on 192.168.5.28:8010/8011** is a LoadBalancer Service per app in the UAT overlay, kept apart from the ClusterIP Service, until the platform team says how the cluster publishes ports.
 - **UAT keeps `DMP_MODE=mock`** until the DMP service account, URL and company code exist (Q1); with `NODE_ENV=production` the seed does not run, so UAT data needs a bootstrap decision (open question in `k8s/README.md`).
+
+## Deployment: CI/CD moves into the cluster (2026-12-11)
+
+GitHub Actions is removed from both repositories. Tests, image builds and releases run inside the UAT cluster with Argo Workflows (`k8s/ci`, deployed by the Argo CD apps `meal-api-ci` and `meal-web-ci`), so the source can move to another Git host by changing a URL and a token. This replaces the "GitHub Actions" and "self-hosted runner" points of the section above; the GitOps flow (a commit of the image tag into `k8s/overlays/uat`, applied by Argo CD) is unchanged.
+
+- **Argo Workflows, not Argo CD:** Argo CD only applies manifests; it cannot build. Argo Workflows is the same project family, with a UI for runs and logs. Tekton was the alternative.
+- **Polling, not webhooks:** the cluster is on the company LAN, so a Git host's webhook could not reach it without a public endpoint. A CronWorkflow runs the pipeline every 3 minutes; a run with nothing new is one short pod.
+- **Stateless and idempotent:** the plan step takes the newest commit of main that changes the image (`k8s/`, `docs/`, Markdown and `.github` ignored), builds only if `uat-<sha7>` is missing from the registry, and deploys only if the overlay does not name it. The overlay commit therefore never triggers a build, and a failed run is simply retried by the next poll.
+- **BuildKit rootless** builds without a Docker daemon or privileged pods; it needs seccomp and AppArmor unconfined. Its layer cache lives in the registry (tag `buildcache`).
+- **No pull-request checks:** tests run after the merge, before the image is built; a failing test stops the release. Developers run the checks locally before merging.
+- **Production releases** (the former `v*` tags) are not built by the pipeline yet; production is still a placeholder.
+- **Checked on kind** (Argo Workflows v4.1.7, Gitea as the Git host, a local plain-HTTP registry): the full API pipeline (tests ~6 min, build ~6 min on a cold cache, overlay commit), a no-op run, and a docs-only commit that built nothing.

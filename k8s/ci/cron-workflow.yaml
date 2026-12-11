@@ -1,0 +1,20 @@
+# Polls Git every 3 minutes by running the pipeline (WorkflowTemplate meal-api-release). The cluster
+# calls out to the Git host over HTTPS; nothing has to call into the company network. A run with
+# nothing new takes one short pod. To pause CI, add `suspend: true` under spec here and push (Argo
+# CD's selfHeal would undo a change made with kubectl).
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: meal-api-ci
+spec:
+  schedules:
+    - '*/3 * * * *'
+  timezone: Asia/Ho_Chi_Minh
+  # One run at a time: a long build makes the next polls skip, never overlap.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 60
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  workflowSpec:
+    workflowTemplateRef:
+      name: meal-api-release

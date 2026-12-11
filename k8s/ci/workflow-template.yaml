@@ -1,0 +1,299 @@
+# meal-api's pipeline. Started every 3 minutes by the CronWorkflow meal-api-ci, or by hand:
+#   kubectl -n meal-ci create -f - <<'EOF'
+#   apiVersion: argoproj.io/v1alpha1
+#   kind: Workflow
+#   metadata: {generateName: meal-api-release-}
+#   spec: {workflowTemplateRef: {name: meal-api-release}}
+#   EOF
+#
+# Stateless and idempotent: whether to build is decided from the registry (is uat-<sha7> there?)
+# and whether to deploy from Git (does the overlay name it?), so a failed or repeated run is safe.
+# Settings come from the ConfigMap meal-api-ci (k8s/ci/kustomization.yaml); the Git token from the
+# Secret meal-ci-git. Values reach scripts as environment variables, never pasted into script text.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: meal-api-release
+spec:
+  entrypoint: main
+  serviceAccountName: meal-api-ci
+  activeDeadlineSeconds: 3600
+  # Successful pods go at once; failed ones stay for their logs until the workflow's TTL.
+  podGC:
+    strategy: OnPodSuccess
+  ttlStrategy:
+    secondsAfterSuccess: 3600
+    secondsAfterFailure: 259200 # 3 days
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  arguments:
+    parameters:
+      # The git input artifacts need the URL in the spec; everything else is read from the
+      # ConfigMap through envFrom.
+      - name: repo
+        valueFrom:
+          configMapKeyRef:
+            name: meal-api-ci
+            key: GIT_REPO_URL
+  volumes:
+    - name: cache
+      persistentVolumeClaim:
+        claimName: meal-api-ci-cache
+
+  templates:
+    - name: main
+      steps:
+        - - name: plan
+            template: plan
+        - - name: test
+            template: test
+            when: '{{steps.plan.outputs.parameters.build}} == true'
+            arguments:
+              parameters:
+                - name: sha
+                  value: '{{steps.plan.outputs.parameters.sha}}'
+        - - name: build
+            template: build
+            when: '{{steps.plan.outputs.parameters.build}} == true'
+            arguments:
+              parameters:
+                - name: sha
+                  value: '{{steps.plan.outputs.parameters.sha}}'
+                - name: tag
+                  value: '{{steps.plan.outputs.parameters.tag}}'
+        - - name: deploy
+            template: deploy
+            when: '{{steps.plan.outputs.parameters.deploy}} == true'
+            arguments:
+              parameters:
+                - name: tag
+                  value: '{{steps.plan.outputs.parameters.tag}}'
+
+    # Newest commit on the branch that changes the image (IGNORE_PATHS excluded), its tag, and what
+    # is left to do. A commit that only touches k8s/ (such as deploy's own) changes nothing here.
+    - name: plan
+      outputs:
+        parameters:
+          - name: sha
+            valueFrom: {path: /tmp/out/sha}
+          - name: tag
+            valueFrom: {path: /tmp/out/tag}
+          - name: build
+            valueFrom: {path: /tmp/out/build}
+          - name: deploy
+            valueFrom: {path: /tmp/out/deploy}
+      script:
+        image: alpine/git:v2.54.0
+        command: [sh]
+        envFrom:
+          - configMapRef:
+              name: meal-api-ci
+        env:
+          - name: HOME
+            value: /tmp
+          - name: GIT_USERNAME
+            valueFrom:
+              secretKeyRef: {name: meal-ci-git, key: username}
+          - name: GIT_TOKEN
+            valueFrom:
+              secretKeyRef: {name: meal-ci-git, key: token}
+        resources: &small
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {memory: 256Mi}
+        source: |
+          set -eu
+          # The token goes through a credential helper, so it is in no URL, command line or log.
+          git config --global credential.helper \
+            '!f() { echo "username=${GIT_USERNAME}"; echo "password=${GIT_TOKEN}"; }; f'
+          # Commits and trees only (no file contents): enough for a path-limited git log.
+          git clone --quiet --filter=blob:none --no-checkout --branch "$GIT_BRANCH" "$GIT_REPO_URL" /tmp/src
+          cd /tmp/src
+
+          set -f # IGNORE_PATHS holds pathspecs such as *.md: no shell globbing
+          excludes=""
+          for p in $IGNORE_PATHS; do excludes="$excludes :(exclude)$p"; done
+          sha=$(git log -1 --format=%H HEAD -- . $excludes)
+          set +f
+          [ -n "$sha" ] || { echo "No commit on $GIT_BRANCH changes the image"; exit 1; }
+          tag="uat-$(printf %s "$sha" | cut -c1-7)"
+
+          # 200: the image exists; 404: build it; anything else (401, 5xx, no answer) stops the run
+          # instead of rebuilding every 3 minutes.
+          accept='application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json'
+          status=$(wget -S --spider -T 20 --header="Accept: $accept" \
+            "http://${REGISTRY}/v2/${IMAGE_NAME}/manifests/${tag}" 2>&1 \
+            | awk '/^  HTTP\//{code=$2} END{print code}')
+          case "$status" in
+            200) build=false ;;
+            404) build=true ;;
+            *) echo "Registry ${REGISTRY} answered '${status}' for ${IMAGE_NAME}:${tag}"; exit 1 ;;
+          esac
+
+          current=$(git show "HEAD:${OVERLAY_FILE}" | sed -n -E 's/^[[:space:]]+newTag:[[:space:]]*//p')
+          if [ "$current" = "$tag" ]; then deploy=false; else deploy=true; fi
+
+          echo "commit ${sha} -> ${REGISTRY}/${IMAGE_NAME}:${tag}; overlay has '${current}'; build=${build} deploy=${deploy}"
+          mkdir -p /tmp/out
+          printf %s "$sha" > /tmp/out/sha
+          printf %s "$tag" > /tmp/out/tag
+          printf %s "$build" > /tmp/out/build
+          printf %s "$deploy" > /tmp/out/deploy
+
+    # Spotless, compile and every test, on the exact commit. The tests start their own embedded
+    # PostgreSQL, which refuses to run as root: the pod runs as uid 1000.
+    - name: test
+      # One more try after a failure: a dropped download (Maven Central, Docker Hub) should not
+      # fail the release. A real test failure fails twice.
+      retryStrategy: &retry
+        limit: '1'
+        retryPolicy: OnFailure
+        backoff: {duration: 30s}
+      inputs:
+        parameters:
+          - name: sha
+        artifacts:
+          - name: source
+            path: /src
+            git: &source
+              repo: '{{workflow.parameters.repo}}'
+              revision: '{{inputs.parameters.sha}}'
+              usernameSecret: {name: meal-ci-git, key: username}
+              passwordSecret: {name: meal-ci-git, key: token}
+      container:
+        image: eclipse-temurin:25-jdk-noble
+        workingDir: /src
+        command: [sh, -c]
+        args: ['sh ./mvnw -B -ntp -Dmaven.repo.local=/cache/m2/repository verify']
+        env:
+          - name: HOME
+            value: /tmp
+          - name: MAVEN_USER_HOME # the wrapper's Maven download
+            value: /cache/m2
+        resources:
+          requests: {cpu: '1', memory: 2Gi}
+          limits: {memory: 3Gi}
+        volumeMounts:
+          - name: cache
+            mountPath: /cache
+
+    # BuildKit without a daemon or privileges (rootless). It needs seccomp and AppArmor unconfined
+    # to create its own user namespace: ask the platform team if a policy forbids that.
+    - name: build
+      retryStrategy: *retry
+      inputs:
+        parameters:
+          - name: sha
+          - name: tag
+        artifacts:
+          - name: source
+            path: /src
+            git: *source
+      container:
+        image: moby/buildkit:v0.35.1-rootless
+        command: [sh, -c]
+        args:
+          - |
+            set -eu
+            image="${REGISTRY}/${IMAGE_NAME}"
+            # registry.insecure=true: the registry speaks plain HTTP. The build cache lives in the
+            # registry too (tag buildcache), so a pod needs no disk between runs.
+            exec buildctl-daemonless.sh build \
+              --frontend dockerfile.v0 --local context=/src --local dockerfile=/src \
+              --output "type=image,name=${image}:${TAG},push=true,registry.insecure=true" \
+              --import-cache "type=registry,ref=${image}:buildcache,registry.insecure=true" \
+              --export-cache "type=registry,ref=${image}:buildcache,mode=max,registry.insecure=true"
+        envFrom:
+          - configMapRef:
+              name: meal-api-ci
+        env:
+          - name: TAG
+            value: '{{inputs.parameters.tag}}'
+          - name: BUILDKITD_FLAGS
+            value: --oci-worker-no-process-sandbox
+        resources:
+          requests: {cpu: '1', memory: 2Gi}
+          limits: {memory: 4Gi}
+        securityContext:
+          seccompProfile:
+            type: Unconfined
+          appArmorProfile:
+            type: Unconfined
+        volumeMounts:
+          - name: buildkitd
+            mountPath: /home/user/.local/share/buildkit
+          # TODO(platform): if the registry needs a login, create the Secret meal-ci-registry
+          # (key config.json, a Docker config) and it is used here.
+          - name: registry-auth
+            mountPath: /home/user/.docker
+            readOnly: true
+      volumes:
+        - name: buildkitd
+          emptyDir: {}
+        - name: registry-auth
+          secret:
+            secretName: meal-ci-registry
+            optional: true
+
+    # Point the overlay at the new image and push to the branch; Argo CD deploys it. "[skip ci]"
+    # is for other CI systems: this pipeline ignores k8s/ changes by itself.
+    - name: deploy
+      inputs:
+        parameters:
+          - name: tag
+      script:
+        image: alpine/git:v2.54.0
+        command: [sh]
+        envFrom:
+          - configMapRef:
+              name: meal-api-ci
+        env:
+          - name: HOME
+            value: /tmp
+          - name: GIT_USERNAME
+            valueFrom:
+              secretKeyRef: {name: meal-ci-git, key: username}
+          - name: GIT_TOKEN
+            valueFrom:
+              secretKeyRef: {name: meal-ci-git, key: token}
+          - name: TAG
+            value: '{{inputs.parameters.tag}}'
+        resources: *small
+        source: |
+          set -eu
+          printf %s "$TAG" | grep -Eq '^uat-[0-9a-f]{7}$' || { echo "Bad tag '$TAG'"; exit 1; }
+          git config --global credential.helper \
+            '!f() { echo "username=${GIT_USERNAME}"; echo "password=${GIT_TOKEN}"; }; f'
+          git config --global user.name "$GIT_AUTHOR_NAME"
+          git config --global user.email "$GIT_AUTHOR_EMAIL"
+
+          # Another commit may land between clone and push: start again from the new branch tip.
+          for attempt in 1 2 3; do
+            rm -rf /tmp/repo
+            git clone --quiet --depth 20 --branch "$GIT_BRANCH" "$GIT_REPO_URL" /tmp/repo
+            cd /tmp/repo
+            for key in newName newTag; do
+              n=$(grep -cE "^[[:space:]]+${key}:" "$OVERLAY_FILE" || true)
+              [ "$n" = 1 ] || { echo "Expected one ${key} line in ${OVERLAY_FILE}, found ${n}"; exit 1; }
+            done
+            sed -i -E \
+              -e "s|^([[:space:]]+newName:).*|\1 ${REGISTRY}/${IMAGE_NAME}|" \
+              -e "s|^([[:space:]]+newTag:).*|\1 ${TAG}|" "$OVERLAY_FILE"
+            if git diff --quiet; then
+              echo "${OVERLAY_FILE} already names ${TAG}"
+              exit 0
+            fi
+            git commit --quiet -am "chore(deploy): ${IMAGE_NAME} uat -> ${TAG} [skip ci]"
+            if git push --quiet origin "HEAD:${GIT_BRANCH}"; then
+              echo "Pushed ${IMAGE_NAME}:${TAG} to ${OVERLAY_FILE} on ${GIT_BRANCH}"
+              exit 0
+            fi
+            cd /tmp
+            sleep 5
+          done
+          echo "Could not push the overlay change to ${GIT_BRANCH}"
+          exit 1

@@ -2,7 +2,7 @@
 # same-origin /api of https://pnjp-datcom-uat.pnj.com.vn through the web's nginx.
 #   company proxy 192.168.1.69 (TLS) -> http://192.168.5.28:8011 (meal-api-public below) -> meal-api
 # Synced by the Argo CD app in k8s/argocd/meal-api-uat.yaml (branch main, automatic sync).
-# The release job of .github/workflows/ci.yml rewrites `images:` on every push to main.
+# The in-cluster CI (k8s/ci, Argo Workflows) rewrites `images:` after building a new commit of main.
 # Do not edit newName/newTag by hand.
 #
 # The database is PostgreSQL 17 inside meal-uat (k8s/components/postgres), with a 5Gi volume.
