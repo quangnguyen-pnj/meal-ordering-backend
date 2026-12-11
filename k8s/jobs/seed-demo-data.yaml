@@ -1,0 +1,99 @@
+# One-off Job: fills an EMPTY UAT database with the development demo data (SeedService: 1 factory,
+# 1 canteen, 4 floors, 10 cost centers, a 6-level org tree, 1,700 FAKE employees, the demo accounts
+# PNJP000001..PNJP000007 and their roles). For trying UAT before the real DMP sync exists
+# (k8s/README.md, "Demo data (UAT)"). Not part of any overlay, so Argo CD never runs it: a person
+# runs it by hand, once.
+#
+# It runs the API image with the `seed` command (MealApiApplication): no web server, it seeds and
+# exits. The seed refuses NODE_ENV=production, so this process alone runs as development with mock
+# sign-in and mock DMP; it serves nothing, and the meal-api Deployment stays in production mode.
+# The seed is idempotent: running it again only adds what is missing.
+#
+# The image must be the one meal-api runs (same Flyway migrations). Run it with:
+#   IMAGE=$(kubectl -n meal-uat get deployment meal-api -o jsonpath='{.spec.template.spec.containers[0].image}')
+#   sed "s|image: meal-api|image: ${IMAGE}|" k8s/jobs/seed-demo-data.yaml | kubectl -n meal-uat apply -f -
+#   kubectl -n meal-uat logs -f job/meal-api-seed-demo-data
+#
+# Needs SEED_INITIAL_PIN (6 digits) in the Secret meal-api-secrets: every seeded employee starts with
+# that PIN and must change it at the first sign-in.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: meal-api-seed-demo-data
+  labels:
+    app: meal-api-seed-demo-data
+    app.kubernetes.io/name: meal-api
+    app.kubernetes.io/part-of: meal-ordering
+spec:
+  backoffLimit: 2
+  # Kubernetes deletes the finished Job (and its pod and logs) a day later.
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: meal-api-seed-demo-data
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001 # "meal" in the Dockerfile
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seed
+          image: meal-api # replaced by the sed command above
+          args: [seed]
+          env:
+            - name: NODE_ENV
+              value: development # the seed refuses production; this process serves nothing
+            - name: TZ
+              value: Asia/Ho_Chi_Minh
+            - name: ENTRA_MODE
+              value: mock
+            - name: DMP_MODE
+              value: mock
+            - name: DMP_MOCK_SCENARIO
+              value: on-time
+            - name: JOBS_ENABLED
+              value: 'false'
+            - name: CLOCK_FAKE_ENABLED
+              value: 'false'
+            - name: FLYWAY_BASELINE_ON_MIGRATE
+              value: 'false'
+            # The seed gives this employee SYS_ADMIN; keep it equal to the UAT ConfigMap's value.
+            - name: FIRST_SYSTEM_ADMIN_CODE
+              value: PNJP000004
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: meal-api-secrets
+                  key: DATABASE_URL
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: meal-api-secrets
+                  key: SESSION_SECRET
+            - name: SEED_INITIAL_PIN
+              valueFrom:
+                secretKeyRef:
+                  name: meal-api-secrets
+                  key: SEED_INITIAL_PIN
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

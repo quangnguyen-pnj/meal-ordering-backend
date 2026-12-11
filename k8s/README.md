@@ -13,6 +13,7 @@ k8s/
                         components/postgres with a 5Gi volume
   overlays/prod/        production placeholder (TODOs only)
   argocd/               Argo CD Applications: meal-api-uat (auto-sync), meal-api-prod (manual, placeholder)
+  jobs/                 one-off Jobs run by hand, never by Argo CD: seed-demo-data.yaml (fake UAT data)
 ```
 
 ## Architecture (UAT)
@@ -102,9 +103,10 @@ ENTRA_CLIENT_ID=<client id>
 ENTRA_CLIENT_SECRET=<client secret>
 DMP_SERVICE_EMAIL=
 DMP_SERVICE_PASSWORD=
-SEED_INITIAL_PIN=
+SEED_INITIAL_PIN=$(shuf -i 100000-999999 -n 1)
 EOF
 # Replace the three <...> Entra values in /tmp/meal-api-secrets.env with a text editor first.
+grep SEED_INITIAL_PIN /tmp/meal-api-secrets.env   # note the demo PIN (section "Demo data (UAT)")
 
 kubectl -n meal-uat create secret generic meal-postgres --from-env-file=/tmp/meal-postgres.env
 kubectl -n meal-uat create secret generic meal-api-secrets --from-env-file=/tmp/meal-api-secrets.env
@@ -113,8 +115,13 @@ unset DB_PASSWORD
 ```
 
 - `ENTRA_*` are required: UAT runs with `NODE_ENV=production` and `ENTRA_MODE=oidc`, and the API
-  refuses to start without them (mock sign-in is not allowed in production).
-- `DMP_SERVICE_*` stay empty while `DMP_MODE=mock`; `SEED_INITIAL_PIN` is unused in production.
+  refuses to start without them (mock sign-in is not allowed in production). **No Entra app
+  registration yet?** Put `not-configured` in all three: the API starts (it contacts Microsoft only
+  when someone presses the Microsoft button, which then fails with an error), and employee code +
+  PIN sign-in works. Replace them once the registration exists.
+- `DMP_SERVICE_*` stay empty while `DMP_MODE=mock`.
+- `SEED_INITIAL_PIN` is only read by the demo-data Job (below): the starting PIN of every fake
+  employee. The API itself never seeds in production.
 - The database user, password and name must be the same in both Secrets.
 
 To change a value in meal-api-secrets: `kubectl -n meal-uat delete secret meal-api-secrets`, create
@@ -147,6 +154,55 @@ first start. Nothing to run by hand.
   meal-api-secrets to the new server, and remove `components/postgres` from the UAT overlay. No code
   change.
 - **Look inside**: `kubectl -n meal-uat exec -it meal-postgres-0 -- psql -U meal -d meal`.
+
+### Demo data (UAT)
+
+On its own, UAT starts with **no data at all**: Flyway creates only the tables, the API never seeds
+in production, and the nightly DMP sync (`sync-org-employees`, 02:00) only syncs factories that
+already exist. So nobody can sign in. Until the real DMP sync is ready (open question 14),
+`k8s/jobs/seed-demo-data.yaml` fills the database with the **development demo data**: 1 factory,
+1 canteen, 4 floors, 10 cost centers, a 6-level org tree, 1,700 **fake** employees and the demo
+accounts with their roles. Run it once, after meal-api is running (so the tables exist and the image
+is known):
+
+```bash
+IMAGE=$(kubectl -n meal-uat get deployment meal-api -o jsonpath='{.spec.template.spec.containers[0].image}')
+sed "s|image: meal-api|image: ${IMAGE}|" k8s/jobs/seed-demo-data.yaml | kubectl -n meal-uat apply -f -
+kubectl -n meal-uat wait --for=condition=complete job/meal-api-seed-demo-data --timeout=300s
+kubectl -n meal-uat logs job/meal-api-seed-demo-data | grep 'Seed complete'
+```
+
+It prints `Seed complete: 44 org units, 1700 employees, 4 role assignments` and exits; Kubernetes
+deletes the finished Job a day later. Running it again only adds what is missing. If it fails with
+`SEED_INITIAL_PIN must be exactly 6 digits`, add the PIN to the Secret and run it again:
+
+```bash
+kubectl -n meal-uat patch secret meal-api-secrets --type merge -p '{"stringData":{"SEED_INITIAL_PIN":"<6 digits>"}}'
+kubectl -n meal-uat delete job meal-api-seed-demo-data
+```
+
+**Signing in.** Fake employees have fake e-mail addresses (`@pnjp.test`), so the Microsoft button
+cannot match them. Use **employee code + PIN** on https://pnjp-datcom-uat.pnj.com.vn, with the
+`SEED_INITIAL_PIN`; every account must choose its own PIN at the first sign-in.
+
+| Employee code | Demo role |
+|---|---|
+| PNJP000001 | employee |
+| PNJP000002 | department admin (production) |
+| PNJP000003 | HC admin |
+| PNJP000004 | system admin (`FIRST_SYSTEM_ADMIN_CODE`) |
+| PNJP000005 | department admin (jewelry) |
+
+**Security.** UAT is reachable by anyone on the company network, and every fake account starts with
+the same PIN. Use a random PIN (the Secret recipe above does), keep it to the testers, and sign in as
+PNJP000004 first so the system admin's PIN is changed before anyone else tries it. Five wrong PINs
+lock an account for 15 minutes (settings `pin.maxAttempts`, `pin.lockMinutes`).
+
+**Moving to real data.** The fake factory, org tree and employees must not be mixed with DMP's real
+ones. Before switching UAT to `DMP_MODE=http`, start from an empty database: delete the Argo CD app's
+PostgreSQL data (`kubectl -n meal-uat delete statefulset meal-postgres` then
+`kubectl -n meal-uat delete pvc data-meal-postgres-0`, and let Argo CD create both again), or point
+`DATABASE_URL` at the company server.
 
 The non-secret settings are in `overlays/uat/kustomization.yaml` (`configMapGenerator`); a change
 there gets a new ConfigMap name and rolls the pods by itself.
@@ -272,4 +328,4 @@ few times while PostgreSQL initialises its volume. Remove everything with
 14. **UAT data**: with `NODE_ENV=production` the seed refuses to run, so UAT starts with an empty
     database. How are the factory, the org tree and the first system admin created (DMP sync needs
     the DMP service account, the DMP UAT URL and the company code, open question Q1)? Until then
-    `DMP_MODE=mock`.
+    `DMP_MODE=mock` and fake data from `k8s/jobs/seed-demo-data.yaml` ("Demo data (UAT)").
