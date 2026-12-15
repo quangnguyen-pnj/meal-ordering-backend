@@ -1,0 +1,30 @@
+# Publishes meal-api on 192.168.5.28:8011, where the company proxy (192.168.1.69) forwards
+# https://pnjp-datcom-api-uat.pnj.com.vn as plain HTTP. TLS ends at that proxy: nothing here does TLS.
+# The API trusts X-Forwarded-Proto/-Host only from private addresses (Tomcat RemoteIpValve defaults:
+# 10/8, 172.16/12, 192.168/16, 100.64/10, 127/8), which covers the proxy and the pod network.
+#
+# externalIPs: the cluster has no LoadBalancer implementation (a LoadBalancer Service stays
+# <pending> and Argo CD shows it Progressing forever), and a NodePort cannot be 8011 (30000-32767).
+# kube-proxy on the node that owns 192.168.5.28 sends connections to 192.168.5.28:8011 to this
+# Service, wherever the pod runs. Requirements (TODO(platform): confirm):
+#   - 192.168.5.28 is the address of a cluster node (`kubectl get nodes -o wide`);
+#   - the cluster does not reject externalIPs (admission plugin DenyServiceExternalIPs, or a policy);
+#   - nothing else on 192.168.5.28 listens on port 8011.
+# meal-web-public (meal-ordering-frontend) uses 192.168.5.28:8010 the same way.
+apiVersion: v1
+kind: Service
+metadata:
+  name: meal-api-public
+  labels:
+    app: meal-api
+spec:
+  type: ClusterIP
+  externalIPs:
+    - 192.168.5.28
+  selector:
+    app: meal-api
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8011
+      targetPort: http

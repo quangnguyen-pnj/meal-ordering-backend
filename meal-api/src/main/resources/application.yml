@@ -62,6 +62,7 @@ meal:
   environment: ${APP_ENV:${NODE_ENV:development}}
   app-base-url: ${APP_BASE_URL:http://localhost:8080}
   session-secret: ${SESSION_SECRET:}
+  qr-signing-key: ${QR_SIGNING_KEY:}
   session-ttl-hours: ${SESSION_TTL_HOURS:12}
   cookie-secure: ${COOKIE_SECURE:false}
   clock-fake-enabled: ${CLOCK_FAKE_ENABLED:false}

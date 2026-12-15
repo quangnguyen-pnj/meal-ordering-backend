@@ -1,0 +1,12 @@
+# Maven's downloads (the wrapper's Maven and ~/.m2/repository) kept between runs, so a test run does
+# not fetch every dependency again. One run at a time (CronWorkflow concurrencyPolicy: Forbid), so
+# ReadWriteOnce is enough. Deleting it only makes the next run slower.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: meal-api-ci-cache
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi

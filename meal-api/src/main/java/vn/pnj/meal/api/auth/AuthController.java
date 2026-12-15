@@ -34,16 +34,19 @@ import vn.pnj.meal.api.db.Enums.AuthMethod;
 @RequestMapping("/auth")
 public class AuthController {
   private final PinAuthService pinAuth;
+  private final LoginQrService loginQr;
   private final EntraAuthService entra;
   private final SessionService sessions;
   private final PrincipalService principals;
 
   public AuthController(
       PinAuthService pinAuth,
+      LoginQrService loginQr,
       EntraAuthService entra,
       SessionService sessions,
       PrincipalService principals) {
     this.pinAuth = pinAuth;
+    this.loginQr = loginQr;
     this.entra = entra;
     this.sessions = sessions;
     this.principals = principals;
@@ -93,6 +96,40 @@ public class AuthController {
     pinAuth.changePin(
         principal.employeeId(), principal.sessionId(), body.currentPin(), body.newPin());
     return ResponseEntity.noContent().build();
+  }
+
+  // --- Login QR (change request 2026-12-15) -------------------------------------------------
+
+  /** The scanned text, sent as is; the API alone decides whether it is a valid login QR. */
+  public record QrLoginBody(@NotNull @Size(min = 1, max = 128) String qrText) {}
+
+  @Public
+  @PostMapping("/qr/login")
+  ResponseEntity<UserBody> qrLogin(
+      @Valid @RequestBody QrLoginBody body,
+      @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
+    LoginQrService.SignedIn signedIn = loginQr.login(body.qrText(), userAgent);
+    RequestPrincipal principal =
+        principals.load(signedIn.employeeId(), signedIn.session().id(), AuthMethod.QR);
+    HttpHeaders headers = new HttpHeaders();
+    sessions.setCookie(headers, signedIn.session().token(), signedIn.session().expiresAt());
+    return ResponseEntity.ok()
+        .headers(headers)
+        .body(new UserBody(principal == null ? null : principals.toSessionUser(principal)));
+  }
+
+  /** The caller's own login QR, to show or save; null fields until one is issued. */
+  @Authenticated
+  @GetMapping("/qr")
+  LoginQrService.LoginQrView ownQr(RequestPrincipal principal) {
+    return loginQr.own(principal.employeeId());
+  }
+
+  /** Issues the caller's login QR, or a new one that stops the previous QR from working. */
+  @Authenticated
+  @PostMapping("/qr")
+  LoginQrService.LoginQrView issueOwnQr(RequestPrincipal principal) {
+    return loginQr.issueOwn(principal.employeeId());
   }
 
   @Authenticated

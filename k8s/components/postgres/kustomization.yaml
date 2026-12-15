@@ -1,0 +1,11 @@
+# PostgreSQL 17 inside the cluster (postgres.yaml), shared by the local and UAT overlays.
+# It reads POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB from the Secret meal-postgres:
+#   local: generated from development values in overlays/local/kustomization.yaml
+#   UAT:   created by hand, never in Git (k8s/README.md, "Database")
+# meal-api's DATABASE_URL (Secret meal-api-secrets) must use the same user, password and database:
+#   postgresql://<user>:<password>@meal-postgres:5432/<database>?schema=public
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - postgres.yaml

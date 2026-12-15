@@ -818,3 +818,53 @@ A design review of `/admin/reconciliation` with the product owner. Only the web 
 - **Copy:** "(BR-34)" removed from the two held-cutoff texts that people read (`adminToday.sync.cutoff.HELD_*`).
 - **Not done:** a card list for the per-meal table on phones; the admins work on desktop, so the table keeps its sideways scroll.
 - Tests: `reconciliation-screen.test.tsx` (one badge and the threshold line, the difference with its percentage, forecast → actual, canteen subtotals and total, case order, grey tier and filter, held cutoff before the click, re-run hidden after the deadline, the adjustment dialog's deltas and caterer tick, number formatting).
+
+## Deployment: Kubernetes, GitHub Actions and Argo CD (2026-12-10)
+
+Both repositories deploy to the company UAT cluster as Docker images through GitOps: GitHub Actions builds and pushes the image, then commits its tag into a Kustomize overlay; Argo CD applies the overlay. Full guide: `k8s/README.md` of each repository (the backend's holds the open questions for the platform team).
+
+- **Layout copied from the PLC frontend:** `k8s/base`, `k8s/overlays/{local,uat,prod}`, `k8s/argocd`. Both apps share the namespace `meal-uat`, so the web reaches the API at `meal-api-service:3001`.
+- **UAT follows main:** neither repository has a develop branch. A push to main releases `uat-<sha7>`; a `v*` tag on main releases `prod-<tag>` into the production overlay, which Argo CD syncs only by hand. Production is a placeholder until its details exist.
+- **Self-hosted runner for releases:** the registry (192.168.5.28:5000, plain HTTP) is a LAN address. Pull-request checks stay on GitHub-hosted runners.
+- **Same-origin `/api` kept:** the meal-web pod runs Next.js and nginx (`docker/nginx.conf`, as a ConfigMap) side by side, like Docker Compose. One web image for every environment (no `NEXT_PUBLIC_*`).
+- **TLS ends at the company proxy (192.168.1.69).** nginx now passes on the incoming `X-Forwarded-Proto`/`X-Forwarded-Host` and falls back to its own values without a proxy, so the API sees https. nginx listens on 8080 so it can run as non-root; Compose maps `NGINX_PORT` to 8080.
+- **Probes:** the API's readiness is `GET /api/health` (it runs `SELECT 1`), liveness only checks the port, so a database outage stops traffic without restarting the API; a startup probe allows 5 minutes for the JVM and Flyway.
+- **Exposure on 192.168.5.28:8010/8011** is a LoadBalancer Service per app in the UAT overlay, kept apart from the ClusterIP Service, until the platform team says how the cluster publishes ports.
+- **UAT keeps `DMP_MODE=mock`** until the DMP service account, URL and company code exist (Q1); with `NODE_ENV=production` the seed does not run, so UAT data needs a bootstrap decision (open question in `k8s/README.md`).
+
+## Deployment: CI/CD moves into the cluster (2026-12-11)
+
+GitHub Actions is removed from both repositories. Tests, image builds and releases run inside the UAT cluster with Argo Workflows (`k8s/ci`, deployed by the Argo CD apps `meal-api-ci` and `meal-web-ci`), so the source can move to another Git host by changing a URL and a token. This replaces the "GitHub Actions" and "self-hosted runner" points of the section above; the GitOps flow (a commit of the image tag into `k8s/overlays/uat`, applied by Argo CD) is unchanged.
+
+- **Argo Workflows, not Argo CD:** Argo CD only applies manifests; it cannot build. Argo Workflows is the same project family, with a UI for runs and logs. Tekton was the alternative.
+- **Polling, not webhooks:** the cluster is on the company LAN, so a Git host's webhook could not reach it without a public endpoint. A CronWorkflow runs the pipeline every 3 minutes; a run with nothing new is one short pod.
+- **Stateless and idempotent:** the plan step takes the newest commit of main that changes the image (`k8s/`, `docs/`, Markdown and `.github` ignored), builds only if `uat-<sha7>` is missing from the registry, and deploys only if the overlay does not name it. The overlay commit therefore never triggers a build, and a failed run is simply retried by the next poll.
+- **BuildKit rootless** builds without a Docker daemon or privileged pods; it needs seccomp and AppArmor unconfined. Its layer cache lives in the registry (tag `buildcache`).
+- **No pull-request checks:** tests run after the merge, before the image is built; a failing test stops the release. Developers run the checks locally before merging.
+- **Production releases** (the former `v*` tags) are not built by the pipeline yet; production is still a placeholder.
+- **Checked on kind** (Argo Workflows v4.1.7, Gitea as the Git host, a local plain-HTTP registry): the full API pipeline (tests ~6 min, build ~6 min on a cold cache, overlay commit), a no-op run, and a docs-only commit that built nothing.
+
+## CR 2026-12-15: sign-in with a login QR
+
+Ported from plc-frontend's "scan QR to log in", with a different security model. In PLC the QR holds the plain employee code and the backend signs that person in with no secret, so anyone who knows or prints a colleague's code becomes them. Here the app issues a signed QR.
+
+### Answers taken before building (product owner, 2026-12-15)
+
+- **The QR is issued by this app**, not the employee code already on badges.
+- **Issued by both** the employee (account menu → "Mã QR đăng nhập") and dept/HC admins for employees in their scope (`/admin/employees` → row menu → "Mã QR đăng nhập", with "In thẻ").
+- **Revoked by a reissue or when the employee leaves.** No expiry.
+- **A QR session has the person's full roles**, admins included.
+- **Laptops use a USB scanner only** (keyboard mode); phones and tablets use the camera.
+
+### Design
+
+- **QR text:** 42 digits = 12-digit random `qrKeyId` + 30 digits of HMAC-SHA256(key, "meal-login-qr|v1|keyId|employeeId") (`LoginQrCodec`). Digits only, because a keyboard-mode scanner types the QR and Vietnamese input methods (Telex, VNI) rewrite letters and the digits after vowels; the length tells a QR from an employee code. The app can show the same QR again, and only the key id is stored.
+- **Key:** `QR_SIGNING_KEY` (optional, at least 32 characters); unset, a key derived from `SESSION_SECRET`, so existing deployments need no new secret. Rotating it revokes every QR.
+- **Data (Flyway V8):** `Employee.qrKeyId` (unique) and `qrIssuedAt`; `AuthMethod` gains `QR`. The forced PIN change applies to PIN sessions only, so a QR session is not held up by it.
+- **API:** `POST /api/auth/qr/login` (public, body `qrText`; `401 QR_INVALID` for anything wrong: shape, signature, revoked, left); `GET`/`POST /api/auth/qr` (own QR, issue or reissue); `GET`/`POST /api/employees/{code}/qr` (matrix row "Reset PIN", employee scope; issuing for a leaver is `409 INVALID_STATE`). Audit: `auth.qr.issued`, `employee.qr.issued` (optional reason), `employee.qr.viewed`; times only.
+- **Web:** `/login` listens for a scanner burst anywhere (`useKeyboardWedgeScanner`: keys under 60 ms apart forming 42 digits, then Enter or Tab; timed with event timestamps, not the clock) and clears what the burst typed into a focused field. On touch devices (`pointer: coarse`) an outline "Quét mã QR" button opens the camera (`html5-qrcode`, loaded on demand, the library plc-frontend uses); laptops show a one-line hint instead. The PIN form keeps the one primary button. `LoginQrDialog` draws the QR with `qrcode` and offers "Tải ảnh" (own) or "In thẻ" (admin: a badge-sized card printed through a hidden frame); "Cấp mã mới" asks first because the printed card stops working.
+
+### Tests
+
+`LoginQrCodecTest`, `LoginQrFlowTest`, `AccessControlTest` "login QR", `AppPropertiesTest`, `SecretsTest`, `MigrationTest`; web `src/components/login-qr.test.tsx`. Demo: `docs/demo-cr-2026-12-15-login-qr.md`.
+

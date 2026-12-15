@@ -1,0 +1,49 @@
+# In-cluster CI/CD for meal-api, run by Argo Workflows in the namespace meal-ci. It replaces GitHub
+# Actions, so nothing depends on where the source is hosted: the cluster polls Git over HTTPS (any
+# host: GitHub, GitLab, Gitea, Azure DevOps...), so no webhook has to reach the company network.
+#
+#   CronWorkflow meal-api-ci (every 3 minutes) -> WorkflowTemplate meal-api-release:
+#     plan    newest commit on main that changes the API (not k8s/, docs/, *.md); is its image
+#             uat-<sha7> in the registry, and does k8s/overlays/uat name it?
+#     test    ./mvnw -B verify                          (only when the image is missing)
+#     build   BuildKit (rootless): build and push <registry>/meal-api:uat-<sha7>   (same)
+#     deploy  write newTag into k8s/overlays/uat, commit "[skip ci]", push to main
+#             -> the Argo CD app meal-api-uat syncs it
+#   A run with nothing new ends after the plan step (one short pod).
+#
+# Deployed by the Argo CD app k8s/argocd/meal-api-ci.yaml. Needs Argo Workflows in the cluster and
+# the hand-made Secret meal-ci-git (k8s/README.md, "CI/CD in the cluster").
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: meal-ci
+
+resources:
+  - rbac.yaml
+  - cache.yaml
+  - workflow-template.yaml
+  - cron-workflow.yaml
+
+# Read by the workflow at run time (workflow parameters from configMapKeyRef), so no hash suffix:
+# the next run uses a change. Moving the source to another Git host = change GIT_REPO_URL here
+# and the token in the Secret meal-ci-git.
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    # Argo Workflows reads workflow parameters only from ConfigMaps with this label.
+    workflows.argoproj.io/configmap-type: Parameter
+
+configMapGenerator:
+  - name: meal-api-ci
+    literals:
+      - GIT_REPO_URL=https://github.com/project-pnjp/meal-ordering-backend.git
+      - GIT_BRANCH=main
+      - REGISTRY=192.168.5.28:5000
+      - IMAGE_NAME=meal-api
+      # The overlay whose images[].newTag the deploy step rewrites.
+      - OVERLAY_FILE=k8s/overlays/uat/kustomization.yaml
+      # Paths that never need a new image: a commit touching only these is not built.
+      - IGNORE_PATHS=k8s docs *.md .github
+      - GIT_AUTHOR_NAME=meal-ci
+      # TODO: a real mailbox if the Git host requires a known committer address.
+      - GIT_AUTHOR_EMAIL=meal-ci@pnj.com.vn

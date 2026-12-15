@@ -15,7 +15,8 @@ import vn.pnj.meal.api.support.IntegrationTest;
 /**
  * Flyway builds the same schema the legacy Prisma migrations built (V1..V3 are copies), plus the
  * ShedLock table of the Java jobs (V4), the fallback meal-unit flag (V5, CR 2026-11-04), the P3
- * attendance tables (V6) and the P4 finalization tables (V7).
+ * attendance tables (V6), the P4 finalization tables (V7) and the login QR columns (V8, CR
+ * 2026-12-15).
  */
 class MigrationTest extends IntegrationTest {
   @Autowired JdbcClient jdbc;
@@ -26,7 +27,7 @@ class MigrationTest extends IntegrationTest {
         jdbc.sql("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank")
             .query(String.class)
             .list();
-    assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7");
+    assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
   }
 
   @Test

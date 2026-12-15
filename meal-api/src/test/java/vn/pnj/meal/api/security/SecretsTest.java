@@ -99,13 +99,14 @@ class SecretsTest extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("errors, reads and the temporary-PIN reset are no-store and nosniff")
+  @DisplayName("errors, reads, the login QR and the temporary-PIN reset are no-store and nosniff")
   void noStore() throws Exception {
     Cookie hc = signInReady(Demo.HC_ADMIN);
     List<ResultActions> answers =
         List.of(
             mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized()),
             mvc.perform(get("/api/employees").cookie(hc)),
+            mvc.perform(get("/api/auth/qr").cookie(hc)).andExpect(status().isOk()),
             mvc.perform(
                     post("/api/employees/PNJP000043/pin/reset")
                         .cookie(hc)
