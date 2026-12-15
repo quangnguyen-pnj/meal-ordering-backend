@@ -2088,6 +2088,76 @@
         "tags" : [ "auth-controller" ]
       }
     },
+    "/api/auth/qr" : {
+      "get" : {
+        "operationId" : "ownQr",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/LoginQrView"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "auth-controller" ]
+      },
+      "post" : {
+        "operationId" : "issueOwnQr",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/LoginQrView"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "auth-controller" ]
+      }
+    },
+    "/api/auth/qr/login" : {
+      "post" : {
+        "operationId" : "qrLogin",
+        "parameters" : [ {
+          "in" : "header",
+          "name" : "User-Agent",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/QrLoginBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/UserBody"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "auth-controller" ]
+      }
+    },
     "/api/dev/clock" : {
       "get" : {
         "operationId" : "get",
@@ -2313,6 +2383,65 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ResetPinResult"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "employees-controller" ]
+      }
+    },
+    "/api/employees/{code}/qr" : {
+      "get" : {
+        "operationId" : "loginQr",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "code",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/LoginQrView"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "employees-controller" ]
+      },
+      "post" : {
+        "operationId" : "issueLoginQr",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "code",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/IssueQrBody"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/LoginQrView"
                 }
               }
             },
@@ -3038,7 +3167,7 @@
         "properties" : {
           "code" : {
             "type" : "string",
-            "enum" : [ "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "VALIDATION_FAILED", "INVALID_CREDENTIALS", "PIN_LOCKED", "PIN_CHANGE_REQUIRED", "PIN_UNCHANGED", "SSO_NOT_LINKED", "SSO_FAILED", "CONFLICT", "IN_USE", "INVALID_STATE", "DAY_LOCKED", "MENU_INCOMPLETE", "WEEK_OVER", "DAY_FINALIZED", "TOO_EARLY", "ADJUSTMENT_CLOSED", "DMP_UNAVAILABLE", "INTERNAL" ]
+            "enum" : [ "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "VALIDATION_FAILED", "INVALID_CREDENTIALS", "PIN_LOCKED", "PIN_CHANGE_REQUIRED", "PIN_UNCHANGED", "SSO_NOT_LINKED", "SSO_FAILED", "QR_INVALID", "CONFLICT", "IN_USE", "INVALID_STATE", "DAY_LOCKED", "MENU_INCOMPLETE", "WEEK_OVER", "DAY_FINALIZED", "TOO_EARLY", "ADJUSTMENT_CLOSED", "DMP_UNAVAILABLE", "INTERNAL" ]
           },
           "details" : { },
           "lockedUntil" : {
@@ -4529,6 +4658,16 @@
         },
         "required" : [ "changedDays", "changedEmployees", "errors", "rowCount", "status" ]
       },
+      "IssueQrBody" : {
+        "type" : "object",
+        "properties" : {
+          "reason" : {
+            "type" : "string",
+            "maxLength" : 500,
+            "minLength" : 0
+          }
+        }
+      },
       "ItemBody" : {
         "type" : "object",
         "properties" : {
@@ -4764,6 +4903,18 @@
           }
         },
         "required" : [ "menuItemId", "quantity" ]
+      },
+      "LoginQrView" : {
+        "type" : "object",
+        "properties" : {
+          "issuedAt" : {
+            "type" : [ "string", "null" ]
+          },
+          "qrText" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "issuedAt", "qrText" ]
       },
       "MappingImportError" : {
         "type" : "object",
@@ -5532,6 +5683,17 @@
           }
         },
         "required" : [ "canteenId", "days", "weekStart" ]
+      },
+      "QrLoginBody" : {
+        "type" : "object",
+        "properties" : {
+          "qrText" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 1
+          }
+        },
+        "required" : [ "qrText" ]
       },
       "Read" : {
         "type" : "object",

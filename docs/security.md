@@ -36,6 +36,9 @@ The API is Java (`apps/api`) since J3; checks name its tests (`apps/api/meal-api
 - [ ] **An adjustment's reason stays with admins.** The employee's `/today` and `/history` show only the final and effective counts and that the day was adjusted, never the reason or the admin's name (`CloseTest.adjustments`).
 - [ ] **Cached data in the browser is per user.** A PIN sign-in drops every cached query, and the banners key holds the user id, so a second person signing in in the same tab does not see the first person's data (`apps/web/src/components/forms.test.tsx`, `banner-area.test.tsx`). Microsoft sign-in is a full page load, which starts with an empty cache.
 - [ ] **The Microsoft transaction cookie cannot be forged or replayed late:** HMAC-SHA256 with `SESSION_SECRET`, compared in constant time, 10-minute expiry judged by `ClockService` (`EntraSignInTest`). The id_token is checked for signature, issuer, audience and nonce (`OidcEntraProviderTest`).
+- [ ] **A login QR is a signed bearer credential, never stored usable** (CR 2026-12-15). Its 42 digits are a random 12-digit `qrKeyId` plus an HMAC-SHA256 of (key id, employee id) with `QR_SIGNING_KEY` (or a key derived from `SESSION_SECRET` when unset), compared in constant time; the database holds only the key id, so a copy of the database cannot sign anyone in. A reissue replaces the key id and revokes the old QR; an employee who has left is refused (`LoginQrFlowTest`, `LoginQrCodecTest`). Production refuses a short or example `QR_SIGNING_KEY` (`AppPropertiesTest`). Changing the key revokes every QR at once.
+- [ ] **The login QR travels only in POST bodies and no-store responses.** Sign-in is `POST /api/auth/qr/login`; the QR text never goes into a URL, a log or the audit: issue and admin-view entries keep only times and the reason (`LoginQrFlowTest.audited`, `SecretsTest`). The web drops it from its cache as soon as the dialog closes (`gcTime: 0`).
+- [ ] **Only admins in scope can see, print or reissue someone's QR.** `/api/employees/{code}/qr` uses the "Reset PIN" row and the employee scope; every admin look is audited (`employee.qr.viewed`), since it hands over a credential (`AccessControlTest` "login QR"). A QR session carries the person's full roles (product owner, 2026-12-15), like SSO, and skips the forced PIN change, which only applies to PIN sessions.
 - [ ] **Wrong PINs are counted even though the request fails** (the transaction does not roll back on the 401), so the lock after `pin.maxAttempts` holds (`AuthFlowTest`).
 - [ ] Development-only routes (fake clock, mock Microsoft page, `/api/openapi.json`) are not mounted in production (`AppProperties` refuses the settings; the fake clock route only exists under `FakeTimeAllowedCondition`, the API description only with `API_DOCS_ENABLED=true`; an unknown `APP_ENV`/`NODE_ENV` also stops the Java API, so it never counts as "not production").
 
@@ -54,7 +57,8 @@ The API is Java (`apps/api`) since J3; checks name its tests (`apps/api/meal-api
 ## Open follow-ups
 
 - A full Content-Security-Policy (scripts and styles) for the web app.
-- Per-IP rate limiting on `/api/auth/pin/login`, in addition to the per-account lock.
+- Per-IP rate limiting on `/api/auth/pin/login`, in addition to the per-account lock. `/api/auth/qr/login` needs no lock (a 100-bit signature cannot be guessed), but the same limit would cut noise.
+- A login QR has no expiry (product owner, 2026-12-15): it lasts until reissued or until the employee leaves. If badges should expire, add a `Setting` for the validity and check `qrIssuedAt`.
 
 ## How to check (review of 2026-10-24)
 

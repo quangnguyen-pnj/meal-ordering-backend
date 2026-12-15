@@ -92,6 +92,7 @@ EOF
 
 cat > /tmp/meal-api-secrets.env <<EOF
 SESSION_SECRET=$(openssl rand -hex 32)
+QR_SIGNING_KEY=$(openssl rand -hex 32)
 DATABASE_URL=postgresql://meal:${DB_PASSWORD}@meal-postgres:5432/meal?schema=public
 ENTRA_TENANT_ID=<tenant id of the Entra app registration>
 ENTRA_CLIENT_ID=<client id>
@@ -109,6 +110,9 @@ rm /tmp/meal-postgres.env /tmp/meal-api-secrets.env
 unset DB_PASSWORD
 ```
 
+- `QR_SIGNING_KEY` signs the login QRs (CR 2026-12-15). It is optional: a secret made before it
+  existed keeps working with a key derived from `SESSION_SECRET`. Adding or changing it later
+  revokes every login QR already issued, so set it before employees print badges.
 - `ENTRA_*` are required: UAT runs with `NODE_ENV=production` and `ENTRA_MODE=oidc`, and the API
   refuses to start without them (mock sign-in is not allowed in production). **No Entra app
   registration yet?** Put `not-configured` in all three: the API starts (it contacts Microsoft only

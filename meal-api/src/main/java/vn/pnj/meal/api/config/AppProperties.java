@@ -15,6 +15,7 @@ public record AppProperties(
     Environment environment,
     URI appBaseUrl,
     String sessionSecret,
+    String qrSigningKey,
     double sessionTtlHours,
     boolean cookieSecure,
     boolean clockFakeEnabled,
@@ -78,10 +79,12 @@ public record AppProperties(
 
   public AppProperties {
     firstSystemAdminCode = blankToNull(firstSystemAdminCode);
+    qrSigningKey = blankToNull(qrSigningKey);
     List<String> problems =
         problems(
             environment,
             sessionSecret,
+            qrSigningKey,
             sessionTtlHours,
             cookieSecure,
             clockFakeEnabled,
@@ -98,7 +101,16 @@ public record AppProperties(
     return environment != Environment.PRODUCTION && clockFakeEnabled;
   }
 
-  /** Keeps the session secret and the DMP password out of logs and error pages. */
+  /**
+   * Key of the login QR's HMAC (CR 2026-12-15). Unset, it is derived from the session secret, so
+   * changing SESSION_SECRET then also revokes every login QR; set QR_SIGNING_KEY to keep them
+   * apart.
+   */
+  public String loginQrKey() {
+    return qrSigningKey != null ? qrSigningKey : "login-qr:" + sessionSecret;
+  }
+
+  /** Keeps the secrets and the DMP password out of logs and error pages. */
   @Override
   public String toString() {
     return "AppProperties[environment="
@@ -121,6 +133,7 @@ public record AppProperties(
   private static List<String> problems(
       Environment environment,
       String sessionSecret,
+      String qrSigningKey,
       double sessionTtlHours,
       boolean cookieSecure,
       boolean clockFakeEnabled,
@@ -132,6 +145,9 @@ public record AppProperties(
     }
     if (sessionSecret == null || sessionSecret.length() < 32) {
       problems.add("SESSION_SECRET must be at least 32 characters");
+    }
+    if (qrSigningKey != null && qrSigningKey.length() < 32) {
+      problems.add("QR_SIGNING_KEY must be at least 32 characters when set");
     }
     if (!(sessionTtlHours > 0)) {
       problems.add("SESSION_TTL_HOURS must be positive");
@@ -163,6 +179,9 @@ public record AppProperties(
       }
       if (sessionSecret != null && sessionSecret.startsWith("change-me")) {
         problems.add("Replace the example SESSION_SECRET in production");
+      }
+      if (qrSigningKey != null && qrSigningKey.startsWith("change-me")) {
+        problems.add("Replace the example QR_SIGNING_KEY in production");
       }
       // The PIN and the session cookie travel in clear without HTTPS (docs/security.md).
       if (!cookieSecure) {

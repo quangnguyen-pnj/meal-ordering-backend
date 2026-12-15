@@ -46,7 +46,7 @@ The MVP replaces the Excel-and-paper lunch ordering process at the PNJP Go Vap f
 **In MVP scope**
 
 - 1 factory, 1 caterer, lunch only. The data model still supports several factories, caterers and meals.
-- Sign-in with Microsoft Entra ID SSO and with employee code + PIN.
+- Sign-in with Microsoft Entra ID SSO and with employee code + PIN; sign-in with a login QR issued by the app (CR 2026-12-15).
 - Dish library, weekly menu building and publishing.
 - Next-week registration with no portion limit; per-day add, change or remove until 08:00 on day D, also for employees without a forecast; view of colleagues' meals in the same unit.
 - Bulk-entry grid and printable paper forms for dept admins.
@@ -58,7 +58,7 @@ The MVP replaces the Excel-and-paper lunch ordering process at the PNJP Go Vap f
 
 - Overtime dinner, pending clear business rules.
 - Meal feedback and ratings.
-- Internet access, a mobile-first UI for workers, QR sign-in, kiosks.
+- Internet access, a mobile-first UI for workers, kiosks. (QR sign-in moved into scope by CR 2026-12-15.)
 - Auto-picking dishes by preference, several caterers per factory, email or Teams notifications.
 - Changing DMP source code or writing data back to DMP.
 
@@ -204,7 +204,7 @@ Four roles stack on one employee account: admins still order their own meals lik
 | Confirm delivery per unit | – | Units | Factory, on behalf | – |
 | Final delivery confirmation | – | – | ✓ | – |
 | Reports and report export | – | Units | Factory | – |
-| Reset PIN | – | Units | Factory | ✓ |
+| Reset PIN; show, print and reissue an employee's login QR (CR 2026-12-15) | – | Units | Factory | ✓ |
 | Assign dept admins; set meal-unit flags; manage canteens, floors, cost centers and their mapping, including Excel import | – | – | ✓ | ✓ |
 | Business settings: deadlines, serving days, caterer, unit price, thresholds | – | – | ✓ | ✓ |
 | Re-run attendance sync; view sync logs | – | – | ✓ | ✓ |
@@ -227,7 +227,7 @@ The UI is desktop-first for office staff, but dept-admin screens must work well 
 
 | Route | Screen | Roles | Main content and actions |
 | --- | --- | --- | --- |
-| /login | Sign in | Everyone | "Sign in with Microsoft" button; employee code + 6-digit PIN form; temporary lock after 5 wrong attempts |
+| /login | Sign in | Everyone | "Sign in with Microsoft" button; employee code + 6-digit PIN form; temporary lock after 5 wrong attempts; login QR (CR 2026-12-15): camera button on phones and tablets, a USB scanner anywhere on the page on laptops |
 | /change-pin | Change PIN | Employee | Required at first sign-in and after a PIN reset |
 | /today | Today | Employee | Forecast and actual meals, attendance status, leave flag, dessert, countdown to 08:00; Add meal, Change dish and Not eating today buttons (BR-23); read-only after 08:00 with a hint to contact an admin |
 | /week | Weekly registration | Employee | One card per day, a quantity stepper per meal from 0 with no cap; closeAt deadline banner (23:59 Thursday); Same as last week and Apply to whole week buttons; after closeAt each day stays editable until its own 08:00 and shows its difference from the forecast (BR-23) |
@@ -243,7 +243,7 @@ The UI is desktop-first for office staff, but dept-admin screens must work well 
 | /admin/delivery | Delivery | Dept admin, HC admin | Final count per unit; enter received, leftovers, note; flag outside ±5%; HC admin final confirmation |
 | /admin/reports | Reports | Dept admin, HC admin | Day, week, month: forecast, final, adjustments, effective, received, leftovers, cost; filter and group by canteen, floor, cost center and org level; Excel export |
 | /admin/org | Org structure | HC admin | 6-level tree from DMP; set meal-unit flags; map floor, canteen and cost center with inherited values shown; assign dept admins; unassigned and missing-cost-center lists; Excel import and export of mapping (BR-64) |
-| /admin/employees | Employees | Dept admin, HC admin | Find and filter by org path, floor, canteen, cost center; see meal unit and roles; set cost-center override; reset PIN |
+| /admin/employees | Employees | Dept admin, HC admin | Find and filter by org path, floor, canteen, cost center; see meal unit and roles; set cost-center override; reset PIN; show, print and reissue the login QR (CR 2026-12-15) |
 | /admin/settings | Settings | HC admin | Deadlines, serving days, caterer and unit price, warning thresholds |
 | /admin/audit | Audit log | HC admin | Filter by date, person, entity |
 | /system/\* | System | System admin | Role assignment; DMP and SSO integration status; sync logs |
@@ -378,7 +378,7 @@ meal-ordering-platform/
 | Floor | factoryId, code, name, sortOrder, active | BR-62 |
 | CostCenter | factoryId, code, name, source, active | source: DMP or MANUAL; BR-62 |
 | OrgUnit | factoryId, dmpCode, name, level, dmpLevelName, parentId, path, isMealUnit, floorId, canteenId, costCenterId, active | level 1–6 (BR-61); floorId, canteenId, costCenterId are nullable and inherited from ancestors (BR-62) |
-| Employee | employeeCode, name, email, orgUnitId, mealUnitId, costCenterOverrideId, dmpCostCenterCode, status, startDate, endDate, pinHash, pinMustChange, pinFailedCount, lockedUntil | mealUnitId recomputed on sync or flag change (BR-60); floor and canteen come from the meal unit, cost center from the override or inheritance (BR-63) |
+| Employee | employeeCode, name, email, orgUnitId, mealUnitId, costCenterOverrideId, dmpCostCenterCode, status, startDate, endDate, pinHash, pinMustChange, pinFailedCount, lockedUntil, qrKeyId, qrIssuedAt | mealUnitId recomputed on sync or flag change (BR-60); floor and canteen come from the meal unit, cost center from the override or inheritance (BR-63); qrKeyId identifies the current login QR, a reissue replaces it (CR 2026-12-15) |
 | RoleAssignment | employeeId, role, factoryId, orgUnitId | role: DEPT\_ADMIN, HC\_ADMIN, SYS\_ADMIN; orgUnitId only for DEPT\_ADMIN |
 | Dish | factoryId, name, type, sessions, archivedAt | type: CHAY, CHAO, MAN |
 | Dessert | factoryId, name, archivedAt |  |
