@@ -194,6 +194,68 @@ class AccessControlTest extends IntegrationTest {
   }
 
   @Nested
+  @DisplayName("403 on out-of-scope access: login QR (CR 2026-12-15)")
+  class LoginQrScope {
+    private List<Endpoint> qrEndpoints(String code) {
+      return List.of(
+          Endpoint.get("/api/employees/" + code + "/qr"),
+          Endpoint.of(HttpMethod.POST, "/api/employees/" + code + "/qr", "{}"));
+    }
+
+    @Test
+    @DisplayName("an employee cannot see or issue anyone's QR, not even a colleague's")
+    void employee() throws Exception {
+      expectForbidden(List.of(employee), qrEndpoints(inProduction));
+    }
+
+    @Test
+    @DisplayName("a dept admin gets 403 outside assigned nodes and for unknown codes")
+    void deptOutside() throws Exception {
+      expectForbidden(List.of(deptProd), qrEndpoints(inJewelry));
+      expectForbidden(List.of(deptProd), qrEndpoints(inOffice));
+      expectForbidden(List.of(deptJewelry), qrEndpoints(inProduction));
+      expectForbidden(List.of(deptProd), qrEndpoints("NOT-A-CODE"));
+    }
+
+    @Test
+    @DisplayName("an out-of-scope request issues nothing and writes no audit entry")
+    void changesNothing() throws Exception {
+      String id = employeeId(inJewelry);
+      String keyBefore = qrKeyId(inJewelry);
+      long auditsBefore = qrAudits(id);
+      expectForbidden(List.of(deptProd), qrEndpoints(inJewelry));
+      assertThat(qrKeyId(inJewelry)).isEqualTo(keyBefore);
+      assertThat(qrAudits(id)).isEqualTo(auditsBefore);
+    }
+
+    @Test
+    @DisplayName("a dept admin inside scope, the HC admin and the system admin can issue")
+    void inside() throws Exception {
+      expect(200, deptProd, HttpMethod.POST, "/api/employees/" + inProduction + "/qr", "{}");
+      expect(200, deptProd, HttpMethod.GET, "/api/employees/" + inProduction + "/qr", null);
+      expect(200, hc, HttpMethod.POST, "/api/employees/" + inJewelry + "/qr", "{}");
+      expect(200, sys, HttpMethod.POST, "/api/employees/" + inOffice + "/qr", "{}");
+      expect(404, hc, HttpMethod.GET, "/api/employees/NOT-A-CODE/qr", null);
+    }
+
+    private String qrKeyId(String code) {
+      return jdbc.sql("SELECT \"qrKeyId\" FROM \"Employee\" WHERE \"employeeCode\" = :c")
+          .param("c", code)
+          .query(String.class)
+          .list()
+          .getFirst();
+    }
+
+    private long qrAudits(String id) {
+      return jdbc.sql(
+              "SELECT count(*) FROM \"AuditLog\" WHERE action LIKE 'employee.qr.%' AND \"entityId\" = :id")
+          .param("id", id)
+          .query(Long.class)
+          .single();
+    }
+  }
+
+  @Nested
   @DisplayName("list endpoints are filtered by scope")
   class ListScopes {
     private List<String> codes(Cookie who, String query) throws Exception {

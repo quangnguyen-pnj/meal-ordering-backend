@@ -843,3 +843,28 @@ GitHub Actions is removed from both repositories. Tests, image builds and releas
 - **No pull-request checks:** tests run after the merge, before the image is built; a failing test stops the release. Developers run the checks locally before merging.
 - **Production releases** (the former `v*` tags) are not built by the pipeline yet; production is still a placeholder.
 - **Checked on kind** (Argo Workflows v4.1.7, Gitea as the Git host, a local plain-HTTP registry): the full API pipeline (tests ~6 min, build ~6 min on a cold cache, overlay commit), a no-op run, and a docs-only commit that built nothing.
+
+## CR 2026-12-15: sign-in with a login QR
+
+Ported from plc-frontend's "scan QR to log in", with a different security model. In PLC the QR holds the plain employee code and the backend signs that person in with no secret, so anyone who knows or prints a colleague's code becomes them. Here the app issues a signed QR.
+
+### Answers taken before building (product owner, 2026-12-15)
+
+- **The QR is issued by this app**, not the employee code already on badges.
+- **Issued by both** the employee (account menu → "Mã QR đăng nhập") and dept/HC admins for employees in their scope (`/admin/employees` → row menu → "Mã QR đăng nhập", with "In thẻ").
+- **Revoked by a reissue or when the employee leaves.** No expiry.
+- **A QR session has the person's full roles**, admins included.
+- **Laptops use a USB scanner only** (keyboard mode); phones and tablets use the camera.
+
+### Design
+
+- **QR text:** 42 digits = 12-digit random `qrKeyId` + 30 digits of HMAC-SHA256(key, "meal-login-qr|v1|keyId|employeeId") (`LoginQrCodec`). Digits only, because a keyboard-mode scanner types the QR and Vietnamese input methods (Telex, VNI) rewrite letters and the digits after vowels; the length tells a QR from an employee code. The app can show the same QR again, and only the key id is stored.
+- **Key:** `QR_SIGNING_KEY` (optional, at least 32 characters); unset, a key derived from `SESSION_SECRET`, so existing deployments need no new secret. Rotating it revokes every QR.
+- **Data (Flyway V8):** `Employee.qrKeyId` (unique) and `qrIssuedAt`; `AuthMethod` gains `QR`. The forced PIN change applies to PIN sessions only, so a QR session is not held up by it.
+- **API:** `POST /api/auth/qr/login` (public, body `qrText`; `401 QR_INVALID` for anything wrong: shape, signature, revoked, left); `GET`/`POST /api/auth/qr` (own QR, issue or reissue); `GET`/`POST /api/employees/{code}/qr` (matrix row "Reset PIN", employee scope; issuing for a leaver is `409 INVALID_STATE`). Audit: `auth.qr.issued`, `employee.qr.issued` (optional reason), `employee.qr.viewed`; times only.
+- **Web:** `/login` listens for a scanner burst anywhere (`useKeyboardWedgeScanner`: keys under 60 ms apart forming 42 digits, then Enter or Tab; timed with event timestamps, not the clock) and clears what the burst typed into a focused field. On touch devices (`pointer: coarse`) an outline "Quét mã QR" button opens the camera (`html5-qrcode`, loaded on demand, the library plc-frontend uses); laptops show a one-line hint instead. The PIN form keeps the one primary button. `LoginQrDialog` draws the QR with `qrcode` and offers "Tải ảnh" (own) or "In thẻ" (admin: a badge-sized card printed through a hidden frame); "Cấp mã mới" asks first because the printed card stops working.
+
+### Tests
+
+`LoginQrCodecTest`, `LoginQrFlowTest`, `AccessControlTest` "login QR", `AppPropertiesTest`, `SecretsTest`, `MigrationTest`; web `src/components/login-qr.test.tsx`. Demo: `docs/demo-cr-2026-12-15-login-qr.md`.
+

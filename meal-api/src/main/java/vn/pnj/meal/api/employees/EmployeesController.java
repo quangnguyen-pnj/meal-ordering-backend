@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.pnj.meal.api.access.RequestPrincipal;
 import vn.pnj.meal.api.access.RequirePermission;
 import vn.pnj.meal.api.access.ScopeType;
+import vn.pnj.meal.api.auth.LoginQrService;
 import vn.pnj.meal.api.auth.PinAuthService;
 import vn.pnj.meal.api.org.OrgSnapshot;
 import vn.pnj.meal.rules.access.Action;
@@ -29,10 +30,13 @@ import vn.pnj.meal.rules.org.Mapping.MealStatus;
 public class EmployeesController {
   private final EmployeesService employees;
   private final PinAuthService pinAuth;
+  private final LoginQrService loginQr;
 
-  public EmployeesController(EmployeesService employees, PinAuthService pinAuth) {
+  public EmployeesController(
+      EmployeesService employees, PinAuthService pinAuth, LoginQrService loginQr) {
     this.employees = employees;
     this.pinAuth = pinAuth;
+    this.loginQr = loginQr;
   }
 
   /**
@@ -93,6 +97,32 @@ public class EmployeesController {
       RequestPrincipal principal) {
     String reason = body == null ? null : body.reason();
     return new ResetPinResult(pinAuth.resetPin(principal.employeeId(), code, reason));
+  }
+
+  /**
+   * Change request 2026-12-15: an admin shows an employee's login QR to print it. Same matrix row
+   * and scope as the PIN reset ("Reset PIN; issue login QR").
+   */
+  @RequirePermission(action = Action.PIN_RESET, scope = ScopeType.EMPLOYEE_PARAM, param = "code")
+  @GetMapping("/{code}/qr")
+  LoginQrService.LoginQrView loginQr(@PathVariable String code, RequestPrincipal principal) {
+    return loginQr.viewForAdmin(principal.employeeId(), code);
+  }
+
+  public record IssueQrBody(@Size(max = 500) String reason) {
+    public IssueQrBody {
+      reason = reason == null || reason.isBlank() ? null : reason.trim();
+    }
+  }
+
+  /** Issues the employee's login QR, or a new one that revokes the previous QR (lost badge). */
+  @RequirePermission(action = Action.PIN_RESET, scope = ScopeType.EMPLOYEE_PARAM, param = "code")
+  @PostMapping("/{code}/qr")
+  LoginQrService.LoginQrView issueLoginQr(
+      @PathVariable String code,
+      @Valid @RequestBody(required = false) IssueQrBody body,
+      RequestPrincipal principal) {
+    return loginQr.issueForAdmin(principal.employeeId(), code, body == null ? null : body.reason());
   }
 
   public record FloorOverrideBody(

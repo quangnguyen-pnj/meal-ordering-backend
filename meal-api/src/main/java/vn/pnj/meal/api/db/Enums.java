@@ -18,7 +18,9 @@ public final class Enums {
 
   public enum AuthMethod {
     PIN,
-    ENTRA
+    ENTRA,
+    /** Login QR issued by this app (CR 2026-12-15). */
+    QR
   }
 
   public enum CostCenterSource {

@@ -89,6 +89,23 @@ class AppPropertiesTest {
   }
 
   @Test
+  void derivesTheLoginQrKeyFromTheSessionSecretUnlessQrSigningKeyIsSet() {
+    assertThat(load(Map.of()).loginQrKey()).isNotBlank();
+    String own = "a-separate-login-qr-key-0123456789abcdef";
+    assertThat(load(Map.of("QR_SIGNING_KEY", own)).loginQrKey()).isEqualTo(own);
+    assertRejected(() -> load(Map.of("QR_SIGNING_KEY", "short")), "QR_SIGNING_KEY");
+    assertThat(load(Map.of("QR_SIGNING_KEY", "")).qrSigningKey()).isNull();
+  }
+
+  @Test
+  void rejectsTheExampleQrSigningKeyInProduction() {
+    Map<String, Object> production = new HashMap<>(productionWithOidc());
+    production.put("COOKIE_SECURE", "true");
+    production.put("QR_SIGNING_KEY", "change-me-dev-only-qr-key-change-me-dev-only");
+    assertRejected(() -> load(production), "Replace the example QR_SIGNING_KEY");
+  }
+
+  @Test
   void requiresEntraSettingsWhenEntraModeIsOidc() {
     assertRejected(() -> load(Map.of("ENTRA_MODE", "oidc")), "ENTRA_TENANT_ID is required");
   }

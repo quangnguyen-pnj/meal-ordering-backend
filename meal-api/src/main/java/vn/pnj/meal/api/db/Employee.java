@@ -12,7 +12,10 @@ import org.hibernate.annotations.JdbcType;
 import org.hibernate.dialect.type.PostgreSQLEnumJdbcType;
 import vn.pnj.meal.api.db.Enums.EmployeeStatus;
 
-/** An employee from DMP. Only the PIN fields and the HC admin's pick-up floor change here. */
+/**
+ * An employee from DMP. Only the PIN fields, the login QR and the HC admin's pick-up floor change
+ * here.
+ */
 @Entity
 @Table(name = "Employee")
 public class Employee {
@@ -46,6 +49,11 @@ public class Employee {
   private boolean pinMustChange = true;
   private int pinFailedCount;
   private Instant lockedUntil;
+
+  /** Id of the current login QR (CR 2026-12-15); null until one is issued. */
+  private String qrKeyId;
+
+  private Instant qrIssuedAt;
 
   @Column(insertable = false, updatable = false)
   private Instant createdAt;
@@ -147,5 +155,19 @@ public class Employee {
   public void setPinFailures(int failedCount, Instant lockedUntil) {
     this.pinFailedCount = failedCount;
     this.lockedUntil = lockedUntil;
+  }
+
+  public String getQrKeyId() {
+    return qrKeyId;
+  }
+
+  public Instant getQrIssuedAt() {
+    return qrIssuedAt;
+  }
+
+  /** A new login QR id; the previous QR stops working. */
+  public void setQr(String qrKeyId, Instant issuedAt) {
+    this.qrKeyId = qrKeyId;
+    this.qrIssuedAt = issuedAt;
   }
 }

@@ -8,6 +8,10 @@ import org.springframework.data.jpa.repository.Query;
 public interface EmployeeRepository extends JpaRepository<Employee, String> {
   Optional<Employee> findByEmployeeCode(String employeeCode);
 
+  Optional<Employee> findByQrKeyId(String qrKeyId);
+
+  boolean existsByQrKeyId(String qrKeyId);
+
   /** Case-insensitive email match for Entra sign-in (plan section 5); at most two are needed. */
   @Query(
       nativeQuery = true,
