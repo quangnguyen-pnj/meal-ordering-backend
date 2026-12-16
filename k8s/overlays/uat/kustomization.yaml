@@ -20,26 +20,26 @@ resources:
   - ../../base
   - service-public.yaml
 
-components:
-  - ../../components/postgres
+# components:
+#   - ../../components/postgres
 
-patches:
-  # UAT data outgrows the local overlay's 1Gi volume and 512Mi memory limit.
-  - target:
-      kind: StatefulSet
-      name: meal-postgres
-    patch: |-
-      - op: replace
-        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
-        value: 5Gi
-      - op: replace
-        path: /spec/template/spec/containers/0/resources
-        value:
-          requests:
-            cpu: 100m
-            memory: 256Mi
-          limits:
-            memory: 1Gi
+# patches:
+#   # UAT data outgrows the local overlay's 1Gi volume and 512Mi memory limit.
+#   - target:
+#       kind: StatefulSet
+#       name: meal-postgres
+#     patch: |-
+#       - op: replace
+#         path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+#         value: 5Gi
+#       - op: replace
+#         path: /spec/template/spec/containers/0/resources
+#         value:
+#           requests:
+#             cpu: 100m
+#             memory: 256Mi
+#           limits:
+#             memory: 1Gi
 
 images:
   - name: meal-api
