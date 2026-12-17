@@ -10,7 +10,7 @@ Setup: `pnpm db:local`, `pnpm db:seed`, `pnpm dev` (API), and `pnpm dev` in meal
 
 ## 2. Sign in with it
 
-- **Laptop with a USB scanner (keyboard mode):** sign out, stay on `/login` without clicking anything, scan the QR (from a phone screen or a print). The page shows "Đang đăng nhập bằng mã QR…" and lands on `/today`. The page shows the hint "Có máy quét? …" and no camera button.
+- **Laptop with a USB scanner (keyboard mode):** sign out, stay on `/login` without clicking anything, scan the QR (from a phone screen or a print). The option "Đăng nhập với mã QR (dùng máy quét)" turns into a spinner with "Đang đăng nhập bằng mã QR…", then the page lands on `/today`. Laptops show that option and no camera button; clicking it only explains that a scan is enough.
 - **Phone or tablet:** `/login` → "Quét mã QR" opens the rear camera; point it at the QR. If camera access is refused, the dialog says how to allow it and offers "Thử lại".
 - Typing the 42 digits by hand at normal speed does nothing.
 
