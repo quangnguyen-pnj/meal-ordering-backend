@@ -853,7 +853,7 @@ Ported from plc-frontend's "scan QR to log in", with a different security model.
 - **The QR is issued by this app**, not the employee code already on badges.
 - **Issued by both** the employee (account menu → "Mã QR đăng nhập") and dept/HC admins for employees in their scope (`/admin/employees` → row menu → "Mã QR đăng nhập", with "In thẻ").
 - **Revoked by a reissue or when the employee leaves.** No expiry.
-- **A QR session has the person's full roles**, admins included.
+- **A QR session has the person's full roles**, admins included. Superseded by CR 2026-12-25: employee role only, on every device.
 - **Laptops use a USB scanner only** (keyboard mode); phones and tablets use the camera.
 
 ### Design
@@ -868,3 +868,36 @@ Ported from plc-frontend's "scan QR to log in", with a different security model.
 
 `LoginQrCodecTest`, `LoginQrFlowTest`, `AccessControlTest` "login QR", `AppPropertiesTest`, `SecretsTest`, `MigrationTest`; web `src/components/login-qr.test.tsx`. Demo: `docs/demo-cr-2026-12-15-login-qr.md`.
 
+## CR 2026-12-25: "Đặt cơm" for shared tablets and laptops
+
+Each department or work unit has its own tablet (Android, with a USB scanner that types the QR and sends Enter); workers also register on shared laptops. The aim: a factory worker registers their meals alone, with little to read.
+
+### Answers taken before building (product owner, 2026-12-25)
+
+- **A QR scan never opens an admin screen, on any device.** A QR session has the employee role only, enforced by the API. Admins use SSO or their PIN for admin work.
+- **Idle sign-out after 120 seconds; the success screen stays 8 seconds.** Both are settings the HC admin can change (`session.sharedIdleSeconds`, 30–3600; `session.sharedSuccessSeconds`, 3–60).
+- **PIN and SSO sessions do not sign out by themselves** (not needed yet).
+- **Today and the week are one screen**, "Đặt cơm" (`/meals`); `/today` and `/week` redirect there. `/team` stays a page of its own (colleagues' lunch today).
+- **Choosing a dish never moves to the next day**: the person may add portions or another dish on the same day.
+- **No "one meal a day" default**: several dishes and several portions a day (BR-20, unchanged).
+- **No food photos**: type colour, type name and dish name.
+
+### Design
+
+- **API:** `PrincipalService.load` gives a QR session the `EMPLOYEE` role alone; `SessionUser.shared` (`idleSeconds`, `successSeconds`) is set only for it. `AuthSession.idleSeconds` (Flyway V9) holds the factory's idle limit when the session is made; `SessionService.findActive` moves `expiresAt` to now + idle + 60 s on each request (written only when it moves by 15 s or more), and the QR cookie has no Max-Age. `POST /api/auth/activity` (204) is the web's heartbeat, every 30 s at most while the person uses the screen; the 60 s grace covers that spacing, and the web signs out at exactly the idle limit.
+- **Web shell:** a QR session gets `SharedShell`: the person's name and code, three large tabs (Đặt cơm · Đơn vị của tôi · Lịch sử) and "Xong", which signs out. No sidebar. `ScreenGuard` sends it to `/meals` from any screen its role cannot see. Every signed-in screen (`SessionControlsProvider`) listens for a scanned login QR: the same person keeps their screen; another person is signed in and starts on `/meals`. In the last 15 seconds before an idle sign-out a full-screen warning counts down; any touch keeps the session. `UnsavedChangesProvider` asks before the menu, the week buttons or "Xong" drop unsaved choices, and the browser asks before closing the tab.
+- **"Đặt cơm":**
+  - a "Hôm nay" card on top: the meals, "đổi được đến 08:00 · còn …", check-in, leave, the finalized count, and "Đổi món hôm nay";
+  - the week: "Tuần này / Tuần sau" and a strip of days, each showing saved with its portions, not saved, nothing ordered, locked, or a dish to choose again (BR-14);
+  - the selected day's dishes as large tiles: a tap orders one portion, − / + change it (buttons only, no number field), "Không đặt cơm" clears the day;
+  - a sticky bar with "n ngày chưa lưu", "Hoàn tác" and "Xem lại & lưu", which opens a review of the changed days (Mới / Đổi / Bỏ) and one "Xác nhận đặt cơm". It uses the existing week PUT; the success screen lists the days in `changedDays`.
+  - After `409 DAY_LOCKED` the week is reloaded and the days still open keep the person's choices (`rebaseDraft`).
+  - The forecast snapshot (BR-07) moved behind a "Dự trù đã chốt" link: a side sheet with one card per day listing the dishes and portions, like the review and success screens (the former six-column table did not fit a side sheet); the per-dish "(+1)" difference is no longer shown to employees.
+- **Other screens:** `/team` groups colleagues by dish with portions and names, and lists those not eating last (BR-27 unchanged). `/history` shows cards grouped by week. `/login` is unchanged: the form already offers the scanner option, so a separate "scan your badge" block was dropped as redundant (product owner, 2026-12-25).
+- **Scanner:** `useKeyboardWedgeScanner` also swallows the keys of a digit burst from the 8th key on, so a scan that lands in a focused field leaves at most 7 digits there; a 6-digit PIN typed fast is never affected.
+- **Type scale:** the employee screens use the app's scale (page title `text-xl` through `CardTitle`, section headings `text-base`, body `text-sm`, details `text-xs`); only the touch targets are larger (44 px buttons, tiles from 112 px).
+- **Removed:** `today-screen.tsx`, `week-registration-screen.tsx`, `forecast-week-table.tsx` and `DayMeals`. Admin screens keep `QuantityStepper`.
+
+### Tests
+
+API: `LoginQrFlowTest` (employee role only, PIN keeps roles, idle end, heartbeat, setting), `AccessControlTest` "403 on every admin route in a QR session", `SettingKeyTest`, `MigrationTest`. Web: `meals-screen.test.tsx`, `shared-session.test.tsx`, `registration-draft.test.ts`. Demo: `docs/demo-cr-2026-12-25-shared-tablet.md`.

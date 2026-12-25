@@ -9,15 +9,19 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import vn.pnj.meal.api.db.Enums.AuthMethod;
+import vn.pnj.meal.api.settings.SettingKey;
+import vn.pnj.meal.api.settings.SettingsService;
 import vn.pnj.meal.rules.access.Role;
 
 /** Builds the request's view of a signed-in employee. */
 @Service
 public class PrincipalService {
   private final JdbcClient jdbc;
+  private final SettingsService settings;
 
-  public PrincipalService(JdbcClient jdbc) {
+  public PrincipalService(JdbcClient jdbc, SettingsService settings) {
     this.jdbc = jdbc;
+    this.settings = settings;
   }
 
   private record EmployeeRow(
@@ -34,7 +38,11 @@ public class PrincipalService {
   private record RoleRow(
       String role, String factoryId, String orgUnitId, String path, Boolean active) {}
 
-  /** Null when the employee may no longer sign in (unknown or left). */
+  /**
+   * Null when the employee may no longer sign in (unknown or left). A QR session gets the employee
+   * role alone: a login QR is scanned on shared tablets and laptops, so it never opens an admin
+   * screen or an admin endpoint, on any device (product owner, CR 2026-12-25).
+   */
   public RequestPrincipal load(String employeeId, String sessionId, AuthMethod method) {
     Optional<EmployeeRow> found =
         jdbc.sql(
@@ -53,18 +61,21 @@ public class PrincipalService {
       return null;
     }
     EmployeeRow e = found.get();
+    boolean shared = method == AuthMethod.QR;
     List<RoleRow> assignments =
-        jdbc.sql(
-                """
+        shared
+            ? List.of()
+            : jdbc.sql(
+                    """
                 SELECT r.role::text AS role, r."factoryId", r."orgUnitId", o.path, o.active
                 FROM "RoleAssignment" r
                 LEFT JOIN "OrgUnit" o ON o.id = r."orgUnitId"
                 WHERE r."employeeId" = :id AND r."revokedAt" IS NULL
                 ORDER BY r."createdAt", r.id
                 """)
-            .param("id", employeeId)
-            .query(RoleRow.class)
-            .list();
+                .param("id", employeeId)
+                .query(RoleRow.class)
+                .list();
 
     Set<Role> roles = new LinkedHashSet<>();
     roles.add(Role.EMPLOYEE);
@@ -95,10 +106,15 @@ public class PrincipalService {
         deptAdminOrgUnitIds,
         deptAdminPaths,
         hcFactoryIds,
-        method == AuthMethod.PIN && e.pinMustChange());
+        method == AuthMethod.PIN && e.pinMustChange(),
+        shared);
   }
 
-  /** The shape of {@code SessionUser} in packages/shared, for /auth/me and sign-in. */
+  /**
+   * The shape of {@code SessionUser} in packages/shared, for /auth/me and sign-in.
+   *
+   * @param shared set for a shared-device (QR) session, null otherwise (CR 2026-12-25)
+   */
   public record SessionUser(
       String id,
       String employeeCode,
@@ -108,9 +124,24 @@ public class PrincipalService {
       String factoryId,
       @Nullable String mealUnitId,
       List<String> deptAdminOrgUnitIds,
-      boolean pinMustChange) {}
+      boolean pinMustChange,
+      @Nullable SharedSession shared) {}
+
+  /**
+   * How the web runs a shared-device session, from the factory's settings.
+   *
+   * @param idleSeconds the web signs out after this long without a touch, click or key
+   * @param successSeconds how long the success screen stays before it signs out
+   */
+  public record SharedSession(int idleSeconds, int successSeconds) {}
 
   public SessionUser toSessionUser(RequestPrincipal p) {
+    SharedSession shared =
+        p.sharedSession()
+            ? new SharedSession(
+                settings.getInt(p.factoryId(), SettingKey.SESSION_SHARED_IDLE_SECONDS),
+                settings.getInt(p.factoryId(), SettingKey.SESSION_SHARED_SUCCESS_SECONDS))
+            : null;
     return new SessionUser(
         p.employeeId(),
         p.employeeCode(),
@@ -120,6 +151,7 @@ public class PrincipalService {
         p.factoryId(),
         p.mealUnitId(),
         p.deptAdminOrgUnitIds(),
-        p.mustChangePin());
+        p.mustChangePin(),
+        shared);
   }
 }

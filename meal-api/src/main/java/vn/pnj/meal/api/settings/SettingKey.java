@@ -33,16 +33,36 @@ public enum SettingKey {
   DELIVERY_TOLERANCE_PCT("delivery.tolerancePct", "5", Shape.PERCENT),
   DELIVERY_CONFIRM_DEADLINE("delivery.confirmDeadline", "\"15:00\"", Shape.TIME_OF_DAY),
   PIN_MAX_ATTEMPTS("pin.maxAttempts", "5", Shape.POSITIVE_INT),
-  PIN_LOCK_MINUTES("pin.lockMinutes", "15", Shape.POSITIVE_INT);
+  PIN_LOCK_MINUTES("pin.lockMinutes", "15", Shape.POSITIVE_INT),
+  /**
+   * CR 2026-12-25: a session signed in with a login QR (a shared tablet or laptop) ends after this
+   * many seconds without a touch, click or key.
+   */
+  SESSION_SHARED_IDLE_SECONDS("session.sharedIdleSeconds", "120", 30, 3600),
+  /** CR 2026-12-25: how long the success screen of a shared session stays before it signs out. */
+  SESSION_SHARED_SUCCESS_SECONDS("session.sharedSuccessSeconds", "8", 3, 60);
 
   private final String code;
   private final String defaultJson;
   private final Shape shape;
+  private final long min;
+  private final long max;
 
   SettingKey(String code, String defaultJson, Shape shape) {
     this.code = code;
     this.defaultJson = defaultJson;
     this.shape = shape;
+    this.min = 1;
+    this.max = Long.MAX_VALUE;
+  }
+
+  /** A whole number from {@code min} to {@code max}, both included. */
+  SettingKey(String code, String defaultJson, long min, long max) {
+    this.code = code;
+    this.defaultJson = defaultJson;
+    this.shape = Shape.INT_RANGE;
+    this.min = min;
+    this.max = max;
   }
 
   /** The key as stored in {@code Setting.key} and used by the web app. */
@@ -55,7 +75,10 @@ public enum SettingKey {
   }
 
   public boolean accepts(JsonNode value) {
-    return value != null && shape.accepts(value);
+    if (value == null || !shape.accepts(value)) {
+      return false;
+    }
+    return shape != Shape.INT_RANGE || (value.asLong() >= min && value.asLong() <= max);
   }
 
   /**
@@ -65,7 +88,7 @@ public enum SettingKey {
   public JsonNode normalize(JsonNode value) {
     JsonNodeFactory nodes = JsonNodeFactory.instance;
     return switch (shape) {
-      case POSITIVE_INT -> nodes.numberNode(value.asLong());
+      case POSITIVE_INT, INT_RANGE -> nodes.numberNode(value.asLong());
       case WEEKDAY_TIME -> {
         ObjectNode object = nodes.objectNode();
         object.put("weekday", value.path("weekday").asInt());
@@ -94,6 +117,8 @@ public enum SettingKey {
   enum Shape {
     TIME_OF_DAY,
     POSITIVE_INT,
+    /** A whole number within the key's own bounds (checked by {@link SettingKey#accepts}). */
+    INT_RANGE,
     PERCENT,
     WEEKDAY_TIME,
     WEEKDAYS;
@@ -102,6 +127,7 @@ public enum SettingKey {
       return switch (this) {
         case TIME_OF_DAY -> timeOfDay(node);
         case POSITIVE_INT -> integral(node) && node.asLong() > 0;
+        case INT_RANGE -> integral(node);
         case PERCENT -> node.isNumber() && node.asDouble() >= 0 && node.asDouble() <= 100;
         case WEEKDAY_TIME ->
             node.isObject() && weekday(node.path("weekday")) && timeOfDay(node.path("time"));

@@ -10,6 +10,8 @@ import vn.pnj.meal.rules.access.Role;
  * departure takes effect at once).
  *
  * @param mustChangePin true only for PIN sessions of an employee whose PIN is temporary
+ * @param sharedSession signed in with a login QR: a shared-device session that holds the employee
+ *     role only, whatever the person's other roles (CR 2026-12-25)
  */
 public record RequestPrincipal(
     String sessionId,
@@ -24,7 +26,8 @@ public record RequestPrincipal(
     List<String> deptAdminOrgUnitIds,
     List<String> deptAdminPaths,
     List<String> hcFactoryIds,
-    boolean mustChangePin) {
+    boolean mustChangePin,
+    boolean sharedSession) {
 
   public AccessPrincipal access() {
     return new AccessPrincipal(

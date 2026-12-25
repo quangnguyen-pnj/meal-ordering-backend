@@ -27,6 +27,9 @@ public class AuthSession {
   private Instant expiresAt;
   private String userAgent;
 
+  /** CR 2026-12-25: seconds without a request before a shared (QR) session ends; null otherwise. */
+  private Integer idleSeconds;
+
   @Column(insertable = false, updatable = false)
   private Instant createdAt;
 
@@ -38,13 +41,15 @@ public class AuthSession {
       String tokenHash,
       AuthMethod method,
       Instant expiresAt,
-      String userAgent) {
+      String userAgent,
+      Integer idleSeconds) {
     this.id = id;
     this.employeeId = employeeId;
     this.tokenHash = tokenHash;
     this.method = method;
     this.expiresAt = expiresAt;
     this.userAgent = userAgent;
+    this.idleSeconds = idleSeconds;
   }
 
   public String getId() {
@@ -61,5 +66,9 @@ public class AuthSession {
 
   public Instant getExpiresAt() {
     return expiresAt;
+  }
+
+  public Integer getIdleSeconds() {
+    return idleSeconds;
   }
 }
