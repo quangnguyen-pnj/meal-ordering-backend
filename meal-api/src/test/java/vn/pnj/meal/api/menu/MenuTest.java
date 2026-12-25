@@ -153,11 +153,12 @@ class MenuTest extends IntegrationTest {
   }
 
   /**
-   * The audit actions of one entity in the order they were written. The clock is frozen, so they
-   * share one timestamp; AuditLog is append-only, so its physical order is the insertion order.
+   * The audit actions of one entity. The clock is frozen, so they share one timestamp and no column
+   * gives their order; the physical order (ctid) is not stable either, since Postgres reuses free
+   * space in the table. The tests therefore check which actions were written, not their order.
    */
   private static final String AUDIT_ACTIONS =
-      "SELECT action FROM \"AuditLog\" WHERE \"entityId\" = :id ORDER BY ctid";
+      "SELECT action FROM \"AuditLog\" WHERE \"entityId\" = :id";
 
   private int count(String sql) {
     return jdbc.sql(sql).query(Integer.class).single();
@@ -339,7 +340,7 @@ class MenuTest extends IntegrationTest {
         .isNotNull();
     assertThat(count("SELECT count(*) FROM \"Dish\" WHERE id = '" + old + "'")).isEqualTo(1);
     assertThat(jdbc.sql(AUDIT_ACTIONS).param("id", old).query(String.class).list())
-        .containsExactly("dish.created", "dish.updated", "dish.archived");
+        .containsExactlyInAnyOrder("dish.created", "dish.updated", "dish.archived");
   }
 
   // --- BR-10 / BR-13: dish types are master data ---------------------------------------------
@@ -402,7 +403,7 @@ class MenuTest extends IntegrationTest {
             + id
             + "','sessions':['LUNCH']}");
     assertThat(jdbc.sql(AUDIT_ACTIONS).param("id", id).query(String.class).list())
-        .containsExactly("dishType.created", "dishType.updated");
+        .containsExactlyInAnyOrder("dishType.created", "dishType.updated");
   }
 
   // --- building and publishing a week (BR-08, BR-11, BR-13, BR-03) ---------------------------

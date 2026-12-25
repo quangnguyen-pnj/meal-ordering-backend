@@ -97,8 +97,9 @@ class LoginQrFlowTest extends IntegrationTest {
             .andExpect(jsonPath("$.user.employeeCode").value(Demo.HC_ADMIN))
             .andExpect(jsonPath("$.user.roles.length()").value(1))
             .andExpect(jsonPath("$.user.roles[0]").value("EMPLOYEE"))
-            .andExpect(jsonPath("$.user.shared.idleSeconds").value(120))
-            .andExpect(jsonPath("$.user.shared.successSeconds").value(8))
+            .andExpect(jsonPath("$.user.autoSignOut.idleSeconds").value(120))
+            .andExpect(jsonPath("$.user.autoSignOut.successSeconds").value(8))
+            .andExpect(jsonPath("$.user.signedInWithQr").value(true))
             .andReturn();
     Cookie cookie = res.getResponse().getCookie(SessionService.COOKIE);
     assertThat(cookie).isNotNull();
@@ -126,14 +127,34 @@ class LoginQrFlowTest extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("CR 2026-12-25: a PIN session keeps the person's full roles and no shared mode")
+  @DisplayName(
+      "CR 2026-12-25: an admin's PIN session keeps their full roles and does not sign out by itself")
   void pinKeepsFullRoles() throws Exception {
     Cookie pin = signInReady(Demo.HC_ADMIN);
     mvc.perform(get("/api/auth/me").cookie(pin))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.user.roles[?(@ == 'HC_ADMIN')]").exists())
-        .andExpect(jsonPath("$.user.shared").doesNotExist());
+        .andExpect(jsonPath("$.user.signedInWithQr").value(false))
+        .andExpect(jsonPath("$.user.autoSignOut").doesNotExist());
     expect(200, pin, HttpMethod.GET, "/api/employees", null);
+  }
+
+  @Test
+  @DisplayName(
+      "CR 2026-12-25: a PIN session of an employee without an admin role also signs out when idle")
+  void employeePinSessionEndsWhenIdle() throws Exception {
+    resetEmployee(WORKER, INITIAL_PIN, false);
+    Instant start = Instant.parse("2026-12-21T01:00:00Z");
+    clock.setFakeTime(start);
+    Cookie pin = signIn(WORKER);
+    mvc.perform(get("/api/auth/me").cookie(pin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.user.signedInWithQr").value(false))
+        .andExpect(jsonPath("$.user.autoSignOut.idleSeconds").value(120))
+        .andExpect(jsonPath("$.user.autoSignOut.successSeconds").value(8));
+    Duration limit = Duration.ofSeconds(120).plus(SessionService.SHARED_IDLE_GRACE);
+    clock.setFakeTime(start.plus(limit).plusSeconds(1));
+    mvc.perform(get("/api/auth/me").cookie(pin)).andExpect(status().isUnauthorized());
   }
 
   @Test
@@ -181,7 +202,7 @@ class LoginQrFlowTest extends IntegrationTest {
       clock.setFakeTime(start);
       Cookie cookie = qrCookie(issueOwn(signInReady(WORKER)));
       mvc.perform(get("/api/auth/me").cookie(cookie))
-          .andExpect(jsonPath("$.user.shared.idleSeconds").value(300));
+          .andExpect(jsonPath("$.user.autoSignOut.idleSeconds").value(300));
       clock.setFakeTime(start.plusSeconds(300 + 59));
       mvc.perform(get("/api/auth/me").cookie(cookie)).andExpect(status().isOk());
     } finally {

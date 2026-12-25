@@ -184,10 +184,11 @@ class AuthFlowTest extends IntegrationTest {
     @Test
     @DisplayName("expired sessions stop working")
     void expiry() throws Exception {
-      resetEmployee(Demo.EMPLOYEE, INITIAL_PIN, false);
+      // An admin: an employee without an admin role signs out when idle (CR 2026-12-25).
+      resetEmployee(Demo.DEPT_ADMIN_PRODUCTION, INITIAL_PIN, false);
       Instant start = Instant.parse("2026-10-19T01:00:00Z");
       clock.setFakeTime(start);
-      Cookie session = signIn(Demo.EMPLOYEE);
+      Cookie session = signIn(Demo.DEPT_ADMIN_PRODUCTION);
       me(session).andExpect(status().isOk());
       clock.setFakeTime(start.plus(Duration.ofHours(11)));
       me(session).andExpect(status().isOk());

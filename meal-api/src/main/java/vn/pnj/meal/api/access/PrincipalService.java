@@ -43,7 +43,8 @@ public class PrincipalService {
    * role alone: a login QR is scanned on shared tablets and laptops, so it never opens an admin
    * screen or an admin endpoint, on any device (product owner, CR 2026-12-25).
    */
-  public RequestPrincipal load(String employeeId, String sessionId, AuthMethod method) {
+  public RequestPrincipal load(
+      String employeeId, String sessionId, AuthMethod method, boolean autoSignOut) {
     Optional<EmployeeRow> found =
         jdbc.sql(
                 """
@@ -107,13 +108,16 @@ public class PrincipalService {
         deptAdminPaths,
         hcFactoryIds,
         method == AuthMethod.PIN && e.pinMustChange(),
-        shared);
+        shared,
+        autoSignOut);
   }
 
   /**
    * The shape of {@code SessionUser} in packages/shared, for /auth/me and sign-in.
    *
-   * @param shared set for a shared-device (QR) session, null otherwise (CR 2026-12-25)
+   * @param signedInWithQr a QR session: the employee role only, on a shared device (CR 2026-12-25)
+   * @param autoSignOut set when the web signs out by itself (CR 2026-12-25): every QR session, and
+   *     a PIN or SSO session of an employee without an admin role; null otherwise
    */
   public record SessionUser(
       String id,
@@ -125,20 +129,21 @@ public class PrincipalService {
       @Nullable String mealUnitId,
       List<String> deptAdminOrgUnitIds,
       boolean pinMustChange,
-      @Nullable SharedSession shared) {}
+      boolean signedInWithQr,
+      @Nullable AutoSignOut autoSignOut) {}
 
   /**
-   * How the web runs a shared-device session, from the factory's settings.
+   * When the web signs out by itself, from the factory's settings.
    *
    * @param idleSeconds the web signs out after this long without a touch, click or key
    * @param successSeconds how long the success screen stays before it signs out
    */
-  public record SharedSession(int idleSeconds, int successSeconds) {}
+  public record AutoSignOut(int idleSeconds, int successSeconds) {}
 
   public SessionUser toSessionUser(RequestPrincipal p) {
-    SharedSession shared =
-        p.sharedSession()
-            ? new SharedSession(
+    AutoSignOut autoSignOut =
+        p.autoSignOut()
+            ? new AutoSignOut(
                 settings.getInt(p.factoryId(), SettingKey.SESSION_SHARED_IDLE_SECONDS),
                 settings.getInt(p.factoryId(), SettingKey.SESSION_SHARED_SUCCESS_SECONDS))
             : null;
@@ -152,6 +157,7 @@ public class PrincipalService {
         p.mealUnitId(),
         p.deptAdminOrgUnitIds(),
         p.mustChangePin(),
-        shared);
+        p.sharedSession(),
+        autoSignOut);
   }
 }
