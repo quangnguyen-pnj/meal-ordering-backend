@@ -58,7 +58,7 @@ The MVP replaces the Excel-and-paper lunch ordering process at the PNJP Go Vap f
 
 - Overtime dinner, pending clear business rules.
 - Meal feedback and ratings.
-- Internet access, a mobile-first UI for workers, kiosks. (QR sign-in moved into scope by CR 2026-12-15.)
+- Internet access, a mobile-first UI for workers, kiosks. (QR sign-in moved into scope by CR 2026-12-15; self-service on each unit's shared tablet and on shared laptops by CR 2026-12-25.)
 - Auto-picking dishes by preference, several caterers per factory, email or Teams notifications.
 - Changing DMP source code or writing data back to DMP.
 
@@ -227,11 +227,10 @@ The UI is desktop-first for office staff, but dept-admin screens must work well 
 
 | Route | Screen | Roles | Main content and actions |
 | --- | --- | --- | --- |
-| /login | Sign in | Everyone | "Sign in with Microsoft" button; employee code + 6-digit PIN form; temporary lock after 5 wrong attempts; login QR (CR 2026-12-15): camera button on phones and tablets, a USB scanner anywhere on the page on laptops |
+| /login | Sign in | Everyone | "Sign in with Microsoft" button; employee code + 6-digit PIN form; temporary lock after 5 wrong attempts; login QR (CR 2026-12-15): camera button on phones and tablets, a USB scanner anywhere on the page. A QR session has the employee role only, signs out after `session.sharedIdleSeconds` idle and after the success screen, and a scan hands the device to the scanned person (CR 2026-12-25) |
 | /change-pin | Change PIN | Employee | Required at first sign-in and after a PIN reset |
-| /today | Today | Employee | Forecast and actual meals, attendance status, leave flag, dessert, countdown to 08:00; Add meal, Change dish and Not eating today buttons (BR-23); read-only after 08:00 with a hint to contact an admin |
-| /week | Weekly registration | Employee | One card per day, a quantity stepper per meal from 0 with no cap; closeAt deadline banner (23:59 Thursday); Same as last week and Apply to whole week buttons; after closeAt each day stays editable until its own 08:00 and shows its difference from the forecast (BR-23) |
-| /team | My unit | Employee | Colleagues in the same unit today: name, meal, status; search by name or code |
+| /meals | Đặt cơm (CR 2026-12-25; /today and /week redirect here) | Employee | Today on top: meals, countdown to 08:00, attendance status, leave flag, finalized count, "Đổi món hôm nay"; read-only after 08:00 with a hint to contact an admin (BR-23, BR-24). Below: "Tuần này / Tuần sau", the days with their state, the selected day's dishes as tiles (a tap orders one portion, − / + for more, several dishes a day, BR-20; "Không đặt cơm"), one "Xem lại & lưu" with a review and a success screen. After closeAt each day stays editable until its own 08:00 (BR-23); the forecast snapshot is behind a link (BR-07) |
+| /team | My unit | Employee | Colleagues in the same unit today, grouped by dish (portions and names), those not eating last (CR 2026-12-25); search by name or code |
 | /history | History | Employee | Past days: forecast, actual, status |
 | /admin/today | Today (admin) | Dept admin, HC admin | Default filter: today, lunch, the user's units; search by name or code; inline edit while allowed; confirm presence through a dialog with an optional reason; Cases to review tab; opened from a reconciliation case on that day and person |
 | /admin/registrations | Weekly registration (admin) | Dept admin, HC admin | Progress by unit; not-registered list; bulk-entry grid; weekly forecast tab and file (HC admin, BR-07, BR-44) |
@@ -254,7 +253,7 @@ The UI is desktop-first for office staff, but dept-admin screens must work well 
 
 **J1 – Office employee registers for the week**
 
-1. Sign in with Microsoft and open /week; the week currently open for registration is preselected.
+1. Sign in with Microsoft, or scan the badge on the unit's tablet, and open "Đặt cơm" (/meals); the week currently open for registration is preselected.
 2. Pick meals day by day, or use Same as last week and adjust.
 3. Save; the screen confirms the meal count and the closeAt deadline.
 

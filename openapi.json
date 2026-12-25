@@ -1936,6 +1936,17 @@
         "tags" : [ "today-controller" ]
       }
     },
+    "/api/auth/activity" : {
+      "post" : {
+        "operationId" : "activity",
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "auth-controller" ]
+      }
+    },
     "/api/auth/entra/callback" : {
       "get" : {
         "operationId" : "entraCallback",
@@ -6165,9 +6176,16 @@
               "type" : "string",
               "enum" : [ "EMPLOYEE", "DEPT_ADMIN", "HC_ADMIN", "SYS_ADMIN" ]
             }
+          },
+          "shared" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/SharedSession"
+            }, {
+              "type" : "null"
+            } ]
           }
         },
-        "required" : [ "deptAdminOrgUnitIds", "email", "employeeCode", "factoryId", "id", "mealUnitId", "name", "pinMustChange", "roles" ]
+        "required" : [ "deptAdminOrgUnitIds", "email", "employeeCode", "factoryId", "id", "mealUnitId", "name", "pinMustChange", "roles", "shared" ]
       },
       "SetClockBody" : {
         "type" : "object",
@@ -6192,6 +6210,20 @@
           "value" : { }
         },
         "required" : [ "defaultValue", "key", "updatedAt", "value" ]
+      },
+      "SharedSession" : {
+        "type" : "object",
+        "properties" : {
+          "idleSeconds" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "successSeconds" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "idleSeconds", "successSeconds" ]
       },
       "Skipped" : {
         "type" : "object",

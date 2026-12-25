@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -85,23 +87,32 @@ class LoginQrFlowTest extends IntegrationTest {
   }
 
   @Test
-  @DisplayName("signs in with the person's full roles and an httpOnly session cookie")
-  void signsInWithFullRoles() throws Exception {
+  @DisplayName(
+      "CR 2026-12-25: signs in with the employee role only, even an HC admin, and a browser-session cookie")
+  void signsInAsEmployeeOnly() throws Exception {
     String text = issueOwn(signInReady(Demo.HC_ADMIN));
     MvcResult res =
         qrLogin(text)
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.user.employeeCode").value(Demo.HC_ADMIN))
-            .andExpect(jsonPath("$.user.roles[?(@ == 'HC_ADMIN')]").exists())
+            .andExpect(jsonPath("$.user.roles.length()").value(1))
+            .andExpect(jsonPath("$.user.roles[0]").value("EMPLOYEE"))
+            .andExpect(jsonPath("$.user.shared.idleSeconds").value(120))
+            .andExpect(jsonPath("$.user.shared.successSeconds").value(8))
             .andReturn();
     Cookie cookie = res.getResponse().getCookie(SessionService.COOKIE);
     assertThat(cookie).isNotNull();
     assertThat(cookie.isHttpOnly()).isTrue();
+    // No Max-Age: the cookie lasts as long as the browser; the server ends the session when idle.
+    assertThat(cookie.getMaxAge()).isEqualTo(-1);
     mvc.perform(get("/api/auth/me").cookie(cookie))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.user.employeeCode").value(Demo.HC_ADMIN));
-    // An admin screen works in a QR session (full roles, product owner 2026-12-15).
-    expect(200, cookie, HttpMethod.GET, "/api/employees", null);
+        .andExpect(jsonPath("$.user.employeeCode").value(Demo.HC_ADMIN))
+        .andExpect(jsonPath("$.user.roles[?(@ == 'HC_ADMIN')]").doesNotExist());
+    // Admin screens are closed to a QR session, on any device (product owner, CR 2026-12-25).
+    expect(403, cookie, HttpMethod.GET, "/api/employees", null);
+    // Their own meals still work.
+    expect(200, cookie, HttpMethod.GET, "/api/registrations/me/week", null);
     String method =
         jdbc.sql(
                 """
@@ -112,6 +123,82 @@ class LoginQrFlowTest extends IntegrationTest {
             .query(String.class)
             .single();
     assertThat(method).isEqualTo("QR");
+  }
+
+  @Test
+  @DisplayName("CR 2026-12-25: a PIN session keeps the person's full roles and no shared mode")
+  void pinKeepsFullRoles() throws Exception {
+    Cookie pin = signInReady(Demo.HC_ADMIN);
+    mvc.perform(get("/api/auth/me").cookie(pin))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.user.roles[?(@ == 'HC_ADMIN')]").exists())
+        .andExpect(jsonPath("$.user.shared").doesNotExist());
+    expect(200, pin, HttpMethod.GET, "/api/employees", null);
+  }
+
+  @Test
+  @DisplayName(
+      "CR 2026-12-25: a QR session ends after session.sharedIdleSeconds plus the grace without a request")
+  void sharedSessionEndsWhenIdle() throws Exception {
+    Instant start = Instant.parse("2026-12-21T01:00:00Z");
+    clock.setFakeTime(start);
+    Cookie cookie = qrCookie(issueOwn(signInReady(WORKER)));
+    Duration limit = Duration.ofSeconds(120).plus(SessionService.SHARED_IDLE_GRACE);
+
+    clock.setFakeTime(start.plus(limit).minusSeconds(1));
+    mvc.perform(get("/api/auth/me").cookie(cookie)).andExpect(status().isOk());
+    clock.setFakeTime(start.plus(limit).minusSeconds(1).plus(limit).plusSeconds(1));
+    mvc.perform(get("/api/auth/me").cookie(cookie)).andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  @DisplayName(
+      "CR 2026-12-25: every request, POST /auth/activity included, keeps a QR session alive")
+  void activityKeepsAlive() throws Exception {
+    Instant start = Instant.parse("2026-12-21T01:00:00Z");
+    clock.setFakeTime(start);
+    Cookie cookie = qrCookie(issueOwn(signInReady(WORKER)));
+    // Ten minutes of use, one heartbeat every 30 seconds: still signed in.
+    for (int i = 1; i <= 20; i++) {
+      clock.setFakeTime(start.plusSeconds(30L * i));
+      mvc.perform(post("/api/auth/activity").cookie(cookie)).andExpect(status().isNoContent());
+    }
+    mvc.perform(get("/api/auth/me").cookie(cookie)).andExpect(status().isOk());
+  }
+
+  @Test
+  @DisplayName("CR 2026-12-25: the idle limit follows the factory's setting, 30 to 3600 seconds")
+  void idleFollowsSetting() throws Exception {
+    Cookie hc = signInReady(Demo.HC_ADMIN);
+    String url = "/api/admin/settings/session.sharedIdleSeconds";
+    expect(400, hc, HttpMethod.PUT, url, "{'value':10}");
+    expect(400, hc, HttpMethod.PUT, url, "{'value':4000}");
+    expect(
+        400, hc, HttpMethod.PUT, "/api/admin/settings/session.sharedSuccessSeconds", "{'value':0}");
+    expect(200, hc, HttpMethod.PUT, url, "{'value':300}");
+    try {
+      Instant start = Instant.parse("2026-12-21T01:00:00Z");
+      clock.setFakeTime(start);
+      Cookie cookie = qrCookie(issueOwn(signInReady(WORKER)));
+      mvc.perform(get("/api/auth/me").cookie(cookie))
+          .andExpect(jsonPath("$.user.shared.idleSeconds").value(300));
+      clock.setFakeTime(start.plusSeconds(300 + 59));
+      mvc.perform(get("/api/auth/me").cookie(cookie)).andExpect(status().isOk());
+    } finally {
+      clock.clearFakeTime();
+      expect(200, signInReady(Demo.HC_ADMIN), HttpMethod.PUT, url, "{'value':120}");
+    }
+  }
+
+  private Cookie qrCookie(String text) throws Exception {
+    Cookie cookie =
+        qrLogin(text)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getCookie(SessionService.COOKIE);
+    assertThat(cookie).isNotNull();
+    return cookie;
   }
 
   @Test

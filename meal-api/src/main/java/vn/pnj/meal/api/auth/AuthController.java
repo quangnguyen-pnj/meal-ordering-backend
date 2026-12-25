@@ -77,7 +77,7 @@ public class AuthController {
     RequestPrincipal principal =
         principals.load(signedIn.employeeId(), signedIn.session().id(), AuthMethod.PIN);
     HttpHeaders headers = new HttpHeaders();
-    sessions.setCookie(headers, signedIn.session().token(), signedIn.session().expiresAt());
+    sessions.setCookie(headers, signedIn.session());
     return ResponseEntity.ok()
         .headers(headers)
         .body(new UserBody(principal == null ? null : principals.toSessionUser(principal)));
@@ -112,7 +112,7 @@ public class AuthController {
     RequestPrincipal principal =
         principals.load(signedIn.employeeId(), signedIn.session().id(), AuthMethod.QR);
     HttpHeaders headers = new HttpHeaders();
-    sessions.setCookie(headers, signedIn.session().token(), signedIn.session().expiresAt());
+    sessions.setCookie(headers, signedIn.session());
     return ResponseEntity.ok()
         .headers(headers)
         .body(new UserBody(principal == null ? null : principals.toSessionUser(principal)));
@@ -140,6 +140,17 @@ public class AuthController {
     HttpHeaders headers = new HttpHeaders();
     sessions.clearCookie(headers);
     return ResponseEntity.noContent().headers(headers).build();
+  }
+
+  /**
+   * CR 2026-12-25: "someone is still using this screen". A shared (QR) session ends when idle; any
+   * signed-in request moves its end later, and the web sends this one while the person only taps on
+   * the page. Harmless for other sessions.
+   */
+  @Authenticated
+  @PostMapping("/activity")
+  ResponseEntity<Void> activity() {
+    return ResponseEntity.noContent().build();
   }
 
   @Authenticated
@@ -176,7 +187,7 @@ public class AuthController {
     String target =
         switch (result) {
           case EntraAuthService.Result.Ok ok -> {
-            sessions.setCookie(headers, ok.session().token(), ok.session().expiresAt());
+            sessions.setCookie(headers, ok.session());
             yield "/today";
           }
           case EntraAuthService.Result.NotLinked notLinked -> "/auth/not-linked";

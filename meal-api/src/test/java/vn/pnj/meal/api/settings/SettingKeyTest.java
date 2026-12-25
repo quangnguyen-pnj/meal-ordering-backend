@@ -27,9 +27,10 @@ class SettingKeyTest {
   }
 
   @Test
-  @DisplayName("holds the 17 keys of plan 6.4 and close.autoFinalizeAt (BR-43, 2026-11-10)")
+  @DisplayName(
+      "holds the 17 keys of plan 6.4, close.autoFinalizeAt (BR-43) and the two shared-session keys (CR 2026-12-25)")
   void keys() {
-    assertThat(SettingKey.values()).hasSize(18);
+    assertThat(SettingKey.values()).hasSize(20);
     assertThat(SettingKey.fromCode("pin.maxAttempts")).isEqualTo(SettingKey.PIN_MAX_ATTEMPTS);
     assertThat(SettingKey.fromCode("nope")).isNull();
   }
@@ -43,5 +44,21 @@ class SettingKeyTest {
     assertThat(SettingKey.SERVING_DAYS.accepts(JSON.readTree("[]"))).isFalse();
     assertThat(SettingKey.SERVING_DAYS.accepts(JSON.readTree("[1,8]"))).isFalse();
     assertThat(SettingKey.REGISTRATION_CLOSE.accepts(JSON.readTree("{\"weekday\":4}"))).isFalse();
+  }
+
+  @Test
+  @DisplayName("CR 2026-12-25: shared-session seconds stay within their bounds")
+  void sharedSessionBounds() {
+    SettingKey idle = SettingKey.SESSION_SHARED_IDLE_SECONDS;
+    SettingKey success = SettingKey.SESSION_SHARED_SUCCESS_SECONDS;
+    assertThat(JSON.readTree(idle.defaultJson()).asInt()).isEqualTo(120);
+    assertThat(JSON.readTree(success.defaultJson()).asInt()).isEqualTo(8);
+    assertThat(idle.accepts(JSON.readTree("30"))).isTrue();
+    assertThat(idle.accepts(JSON.readTree("3600"))).isTrue();
+    assertThat(idle.accepts(JSON.readTree("29"))).isFalse();
+    assertThat(idle.accepts(JSON.readTree("3601"))).isFalse();
+    assertThat(idle.accepts(JSON.readTree("120.5"))).isFalse();
+    assertThat(success.accepts(JSON.readTree("3"))).isTrue();
+    assertThat(success.accepts(JSON.readTree("61"))).isFalse();
   }
 }

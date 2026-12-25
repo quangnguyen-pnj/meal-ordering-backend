@@ -23,15 +23,21 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import vn.pnj.meal.api.auth.SessionService;
 import vn.pnj.meal.api.seed.SeedEmployees.Demo;
 import vn.pnj.meal.api.support.IntegrationTest;
+import vn.pnj.meal.rules.access.Access;
+import vn.pnj.meal.rules.access.AccessPrincipal;
+import vn.pnj.meal.rules.access.Role;
 
 /** Port of apps/api-legacy/test/rbac.e2e-spec.ts (plan 7.1 rule 5: 403 on out-of-scope access). */
 @Import(AccessControlTest.Unannotated.class)
@@ -252,6 +258,88 @@ class AccessControlTest extends IntegrationTest {
           .param("id", id)
           .query(Long.class)
           .single();
+    }
+  }
+
+  @Nested
+  @DisplayName("403 on every admin route in a QR session (CR 2026-12-25)")
+  class QrSessionIsEmployeeOnly {
+    private Cookie qrSession(String code) throws Exception {
+      String text =
+          JsonPath.read(
+              mvc.perform(post("/api/auth/qr").cookie(signInReady(code)))
+                  .andExpect(status().isOk())
+                  .andReturn()
+                  .getResponse()
+                  .getContentAsString(),
+              "$.qrText");
+      Cookie cookie =
+          mvc.perform(
+                  post("/api/auth/qr/login")
+                      .contentType(MediaType.APPLICATION_JSON)
+                      .content("{\"qrText\":\"%s\"}".formatted(text)))
+              .andExpect(status().isOk())
+              .andReturn()
+              .getResponse()
+              .getCookie(SessionService.COOKIE);
+      assertThat(cookie).isNotNull();
+      return cookie;
+    }
+
+    /** Every real route whose action an employee has no grant for, with dummy path variables. */
+    private List<Endpoint> adminRoutes() {
+      AccessPrincipal plainEmployee =
+          new AccessPrincipal("x", Set.of(Role.EMPLOYEE), "/x/", List.of(), List.of());
+      List<Endpoint> routes = new ArrayList<>();
+      for (Map.Entry<RequestMappingInfo, HandlerMethod> e :
+          mappings.getHandlerMethods().entrySet()) {
+        Class<?> type = e.getValue().getBeanType();
+        if (!type.getPackageName().startsWith("vn.pnj.meal.api")
+            || type.getName().contains("Test")) {
+          continue;
+        }
+        RequirePermission permission =
+            AnnotatedElementUtils.findMergedAnnotation(
+                e.getValue().getMethod(), RequirePermission.class);
+        if (permission == null) {
+          permission = AnnotatedElementUtils.findMergedAnnotation(type, RequirePermission.class);
+        }
+        if (permission == null || Access.hasAnyGrant(plainEmployee, permission.action())) {
+          continue;
+        }
+        Set<RequestMethod> methods = e.getKey().getMethodsCondition().getMethods();
+        HttpMethod method =
+            methods.isEmpty()
+                ? HttpMethod.GET
+                : HttpMethod.valueOf(methods.iterator().next().name());
+        for (String pattern : e.getKey().getPatternValues()) {
+          String url = pattern.replaceAll("\\{[^}]+}", "x");
+          routes.add(Endpoint.of(method, url, method == HttpMethod.GET ? null : "{}"));
+        }
+      }
+      return routes;
+    }
+
+    @Test
+    @DisplayName(
+        "an HC admin, a dept admin and a system admin signed in by QR reach no admin route")
+    void everyAdminRouteForbidden() throws Exception {
+      List<Endpoint> routes = adminRoutes();
+      assertThat(routes).hasSizeGreaterThan(20);
+      expectForbidden(
+          List.of(
+              qrSession(Demo.HC_ADMIN),
+              qrSession(Demo.DEPT_ADMIN_PRODUCTION),
+              qrSession(Demo.SYS_ADMIN)),
+          routes);
+    }
+
+    @Test
+    @DisplayName("the same people signed in by PIN still reach their admin routes")
+    void pinStillAdmin() throws Exception {
+      expect(200, hc, HttpMethod.GET, "/api/employees", null);
+      expect(200, deptProd, HttpMethod.GET, "/api/employees", null);
+      expect(200, sys, HttpMethod.GET, "/api/system/sync-runs", null);
     }
   }
 

@@ -13,6 +13,11 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, String
   @Query("delete from AuthSession s where s.expiresAt < ?1")
   int deleteExpired(Instant now);
 
+  /** Moves an idle-limited session's end later; never earlier (CR 2026-12-25). */
+  @Modifying
+  @Query("update AuthSession s set s.expiresAt = ?2 where s.id = ?1 and s.expiresAt < ?2")
+  int extend(String id, Instant expiresAt);
+
   @Modifying
   @Query("delete from AuthSession s where s.employeeId = ?1")
   int deleteByEmployee(String employeeId);

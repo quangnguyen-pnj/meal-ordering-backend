@@ -11,6 +11,7 @@ import java.util.HexFormat;
 import java.util.Optional;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.pnj.meal.api.clock.ClockService;
@@ -19,28 +20,55 @@ import vn.pnj.meal.api.db.AuthSession;
 import vn.pnj.meal.api.db.AuthSessionRepository;
 import vn.pnj.meal.api.db.Enums.AuthMethod;
 import vn.pnj.meal.api.db.Ids;
+import vn.pnj.meal.api.settings.SettingKey;
+import vn.pnj.meal.api.settings.SettingsService;
 
 /**
  * Postgres-backed sessions behind an httpOnly cookie: 32 random bytes in the cookie, only their
  * SHA-256 in the database. Expiry is judged by {@link ClockService}, so fake time ages sessions.
+ *
+ * <p>CR 2026-12-25: a QR session is a shared-device session. It ends after {@code
+ * session.sharedIdleSeconds} without a request, plus {@link #SHARED_IDLE_GRACE}; every request
+ * moves its end later. The web signs out itself at exactly the idle time and calls {@code POST
+ * /auth/activity} while someone is using the screen, so the grace only covers that heartbeat's
+ * spacing. The server limit is the safety net for a tablet whose page was closed or crashed.
  */
 @Service
 public class SessionService {
   public static final String COOKIE = "meal_session";
+
+  /** Room for the web's heartbeat spacing (30 s) and {@link #EXTEND_STEP}. */
+  public static final Duration SHARED_IDLE_GRACE = Duration.ofSeconds(60);
+
+  /** A shared session's end is only written when it moves by at least this much. */
+  static final Duration EXTEND_STEP = Duration.ofSeconds(15);
+
   private static final SecureRandom RANDOM = new SecureRandom();
 
   private final AuthSessionRepository sessions;
   private final ClockService clock;
   private final AppProperties properties;
+  private final SettingsService settings;
+  private final JdbcClient jdbc;
 
   public SessionService(
-      AuthSessionRepository sessions, ClockService clock, AppProperties properties) {
+      AuthSessionRepository sessions,
+      ClockService clock,
+      AppProperties properties,
+      SettingsService settings,
+      JdbcClient jdbc) {
     this.sessions = sessions;
     this.clock = clock;
     this.properties = properties;
+    this.settings = settings;
+    this.jdbc = jdbc;
   }
 
-  public record Created(String id, String token, Instant expiresAt) {}
+  /**
+   * @param idleSeconds set for a shared (QR) session, whose cookie then lasts as long as the
+   *     browser: the server ends the session when idle
+   */
+  public record Created(String id, String token, Instant expiresAt, Integer idleSeconds) {}
 
   public record Active(String id, String employeeId, AuthMethod method) {}
 
@@ -63,22 +91,57 @@ public class SessionService {
     byte[] bytes = new byte[32];
     RANDOM.nextBytes(bytes);
     String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    long ttlMillis = Math.round(properties.sessionTtlHours() * 3_600_000);
-    Instant expiresAt = now.plusMillis(ttlMillis);
+    Integer idleSeconds = method == AuthMethod.QR ? sharedIdleSeconds(employeeId) : null;
+    Instant expiresAt =
+        idleSeconds == null
+            ? now.plusMillis(Math.round(properties.sessionTtlHours() * 3_600_000))
+            : sharedEnd(now, idleSeconds);
     // Housekeeping: expired sessions are not business data.
     sessions.deleteExpired(now);
     String id = Ids.newId(now.toEpochMilli());
     String agent =
         userAgent == null ? null : userAgent.substring(0, Math.min(255, userAgent.length()));
-    sessions.save(new AuthSession(id, employeeId, hashToken(token), method, expiresAt, agent));
-    return new Created(id, token, expiresAt);
+    sessions.save(
+        new AuthSession(id, employeeId, hashToken(token), method, expiresAt, agent, idleSeconds));
+    return new Created(id, token, expiresAt, idleSeconds);
   }
 
+  /** The session behind a cookie, if still valid; a shared session's end moves later (idle). */
+  @Transactional
   public Optional<Active> findActive(String token) {
+    Instant now = clock.now();
     return sessions
         .findByTokenHash(hashToken(token))
-        .filter(s -> s.getExpiresAt().isAfter(clock.now()))
-        .map(s -> new Active(s.getId(), s.getEmployeeId(), s.getMethod()));
+        .filter(s -> s.getExpiresAt().isAfter(now))
+        .map(
+            s -> {
+              if (s.getIdleSeconds() != null) {
+                Instant end = sharedEnd(now, s.getIdleSeconds());
+                if (!end.isBefore(s.getExpiresAt().plus(EXTEND_STEP))) {
+                  sessions.extend(s.getId(), end);
+                }
+              }
+              return new Active(s.getId(), s.getEmployeeId(), s.getMethod());
+            });
+  }
+
+  private static Instant sharedEnd(Instant now, int idleSeconds) {
+    return now.plusSeconds(idleSeconds).plus(SHARED_IDLE_GRACE);
+  }
+
+  /** The idle limit of the employee's factory (CR 2026-12-25). */
+  private int sharedIdleSeconds(String employeeId) {
+    String factoryId =
+        jdbc.sql(
+                """
+                SELECT o."factoryId" FROM "Employee" e
+                JOIN "OrgUnit" o ON o.id = e."orgUnitId"
+                WHERE e.id = :id
+                """)
+            .param("id", employeeId)
+            .query(String.class)
+            .single();
+    return settings.getInt(factoryId, SettingKey.SESSION_SHARED_IDLE_SECONDS);
   }
 
   @Transactional
@@ -96,9 +159,13 @@ public class SessionService {
     }
   }
 
-  public void setCookie(HttpHeaders headers, String token, Instant expiresAt) {
-    long seconds = Math.max(0, Duration.between(clock.now(), expiresAt).toSeconds());
-    headers.add(HttpHeaders.SET_COOKIE, cookie(token).maxAge(seconds).build().toString());
+  public void setCookie(HttpHeaders headers, Created session) {
+    ResponseCookie.ResponseCookieBuilder cookie = cookie(session.token());
+    if (session.idleSeconds() == null) {
+      long seconds = Math.max(0, Duration.between(clock.now(), session.expiresAt()).toSeconds());
+      cookie.maxAge(seconds);
+    }
+    headers.add(HttpHeaders.SET_COOKIE, cookie.build().toString());
   }
 
   public void clearCookie(HttpHeaders headers) {
