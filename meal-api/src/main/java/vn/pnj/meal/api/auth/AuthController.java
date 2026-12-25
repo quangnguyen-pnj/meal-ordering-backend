@@ -75,7 +75,11 @@ public class AuthController {
       @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
     PinAuthService.SignedIn signedIn = pinAuth.login(body.employeeCode(), body.pin(), userAgent);
     RequestPrincipal principal =
-        principals.load(signedIn.employeeId(), signedIn.session().id(), AuthMethod.PIN);
+        principals.load(
+            signedIn.employeeId(),
+            signedIn.session().id(),
+            AuthMethod.PIN,
+            signedIn.session().idleSeconds() != null);
     HttpHeaders headers = new HttpHeaders();
     sessions.setCookie(headers, signedIn.session());
     return ResponseEntity.ok()
@@ -110,7 +114,11 @@ public class AuthController {
       @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
     LoginQrService.SignedIn signedIn = loginQr.login(body.qrText(), userAgent);
     RequestPrincipal principal =
-        principals.load(signedIn.employeeId(), signedIn.session().id(), AuthMethod.QR);
+        principals.load(
+            signedIn.employeeId(),
+            signedIn.session().id(),
+            AuthMethod.QR,
+            signedIn.session().idleSeconds() != null);
     HttpHeaders headers = new HttpHeaders();
     sessions.setCookie(headers, signedIn.session());
     return ResponseEntity.ok()
@@ -143,9 +151,9 @@ public class AuthController {
   }
 
   /**
-   * CR 2026-12-25: "someone is still using this screen". A shared (QR) session ends when idle; any
-   * signed-in request moves its end later, and the web sends this one while the person only taps on
-   * the page. Harmless for other sessions.
+   * CR 2026-12-25: "someone is still using this screen". An idle-limited session (QR, or an
+   * employee without an admin role) ends when idle; any signed-in request moves its end later, and
+   * the web sends this one while the person only taps on the page. Harmless for other sessions.
    */
   @Authenticated
   @PostMapping("/activity")

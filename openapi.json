@@ -3245,6 +3245,20 @@
         },
         "required" : [ "cutoff", "cutoffAt", "date", "lastAttendanceSync", "lastLeaveSync", "servingDay" ]
       },
+      "AutoSignOut" : {
+        "type" : "object",
+        "properties" : {
+          "idleSeconds" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "successSeconds" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "idleSeconds", "successSeconds" ]
+      },
       "BannerView" : {
         "type" : "object",
         "properties" : {
@@ -6143,6 +6157,13 @@
       "SessionUser" : {
         "type" : "object",
         "properties" : {
+          "autoSignOut" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/AutoSignOut"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "deptAdminOrgUnitIds" : {
             "type" : "array",
             "items" : {
@@ -6177,15 +6198,11 @@
               "enum" : [ "EMPLOYEE", "DEPT_ADMIN", "HC_ADMIN", "SYS_ADMIN" ]
             }
           },
-          "shared" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/SharedSession"
-            }, {
-              "type" : "null"
-            } ]
+          "signedInWithQr" : {
+            "type" : "boolean"
           }
         },
-        "required" : [ "deptAdminOrgUnitIds", "email", "employeeCode", "factoryId", "id", "mealUnitId", "name", "pinMustChange", "roles", "shared" ]
+        "required" : [ "autoSignOut", "deptAdminOrgUnitIds", "email", "employeeCode", "factoryId", "id", "mealUnitId", "name", "pinMustChange", "roles", "signedInWithQr" ]
       },
       "SetClockBody" : {
         "type" : "object",
@@ -6210,20 +6227,6 @@
           "value" : { }
         },
         "required" : [ "defaultValue", "key", "updatedAt", "value" ]
-      },
-      "SharedSession" : {
-        "type" : "object",
-        "properties" : {
-          "idleSeconds" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "successSeconds" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        },
-        "required" : [ "idleSeconds", "successSeconds" ]
       },
       "Skipped" : {
         "type" : "object",

@@ -27,11 +27,13 @@ import vn.pnj.meal.api.settings.SettingsService;
  * Postgres-backed sessions behind an httpOnly cookie: 32 random bytes in the cookie, only their
  * SHA-256 in the database. Expiry is judged by {@link ClockService}, so fake time ages sessions.
  *
- * <p>CR 2026-12-25: a QR session is a shared-device session. It ends after {@code
- * session.sharedIdleSeconds} without a request, plus {@link #SHARED_IDLE_GRACE}; every request
- * moves its end later. The web signs out itself at exactly the idle time and calls {@code POST
- * /auth/activity} while someone is using the screen, so the grace only covers that heartbeat's
- * spacing. The server limit is the safety net for a tablet whose page was closed or crashed.
+ * <p>CR 2026-12-25: a session of the units' shared tablets and laptops ends when idle: every QR
+ * session, and a PIN or SSO session of an employee who holds no admin role (product owner,
+ * 2026-12-25; admins keep the fixed lifetime). It ends after {@code session.sharedIdleSeconds}
+ * without a request, plus {@link #SHARED_IDLE_GRACE}; every request moves its end later. The web
+ * signs out itself at exactly the idle time and calls {@code POST /auth/activity} while someone is
+ * using the screen, so the grace only covers that heartbeat's spacing. The server limit is the
+ * safety net for a tablet whose page was closed or crashed.
  */
 @Service
 public class SessionService {
@@ -65,12 +67,15 @@ public class SessionService {
   }
 
   /**
-   * @param idleSeconds set for a shared (QR) session, whose cookie then lasts as long as the
-   *     browser: the server ends the session when idle
+   * @param idleSeconds set for an idle-limited session (QR, or an employee without an admin role),
+   *     whose cookie then lasts as long as the browser: the server ends it when idle
    */
   public record Created(String id, String token, Instant expiresAt, Integer idleSeconds) {}
 
-  public record Active(String id, String employeeId, AuthMethod method) {}
+  /**
+   * @param idleLimited the session ends when idle; the web then signs out by itself too
+   */
+  public record Active(String id, String employeeId, AuthMethod method, boolean idleLimited) {}
 
   public boolean secureCookies() {
     return properties.cookieSecure();
@@ -91,7 +96,10 @@ public class SessionService {
     byte[] bytes = new byte[32];
     RANDOM.nextBytes(bytes);
     String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    Integer idleSeconds = method == AuthMethod.QR ? sharedIdleSeconds(employeeId) : null;
+    Integer idleSeconds =
+        method == AuthMethod.QR || holdsNoAdminRole(employeeId)
+            ? sharedIdleSeconds(employeeId)
+            : null;
     Instant expiresAt =
         idleSeconds == null
             ? now.plusMillis(Math.round(properties.sessionTtlHours() * 3_600_000))
@@ -121,12 +129,27 @@ public class SessionService {
                   sessions.extend(s.getId(), end);
                 }
               }
-              return new Active(s.getId(), s.getEmployeeId(), s.getMethod());
+              return new Active(
+                  s.getId(), s.getEmployeeId(), s.getMethod(), s.getIdleSeconds() != null);
             });
   }
 
   private static Instant sharedEnd(Instant now, int idleSeconds) {
     return now.plusSeconds(idleSeconds).plus(SHARED_IDLE_GRACE);
+  }
+
+  /** True when the employee holds no active admin role assignment (CR 2026-12-25). */
+  private boolean holdsNoAdminRole(String employeeId) {
+    Long active =
+        jdbc.sql(
+                """
+                SELECT count(*) FROM "RoleAssignment"
+                WHERE "employeeId" = :id AND "revokedAt" IS NULL
+                """)
+            .param("id", employeeId)
+            .query(Long.class)
+            .single();
+    return active == 0;
   }
 
   /** The idle limit of the employee's factory (CR 2026-12-25). */

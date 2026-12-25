@@ -122,7 +122,7 @@ public class AccessInterceptor implements HandlerInterceptor {
             ? null
             : sessions
                 .findActive(token)
-                .map(s -> principals.load(s.employeeId(), s.id(), s.method()))
+                .map(s -> principals.load(s.employeeId(), s.id(), s.method(), s.idleLimited()))
                 .orElse(null);
     if (principal == null) {
       throw new ApiException(

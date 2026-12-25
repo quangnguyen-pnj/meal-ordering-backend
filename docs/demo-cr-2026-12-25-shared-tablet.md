@@ -23,6 +23,12 @@ Setup: `pnpm db:local`, `pnpm db:seed`, `pnpm dev` (API, applies Flyway V9), and
 2. After 105 seconds a full-screen warning counts down from 15 ("Các thay đổi chưa lưu sẽ mất."). A touch keeps the session; otherwise it signs out at 120 seconds.
 3. `/admin/settings` (HC admin, signed in with SSO or PIN) → "Máy dùng chung (đăng nhập bằng mã QR)": change the two durations (30–3600 s and 3–60 s); new QR sessions use them.
 
+## 3b. The same for a PIN or SSO sign-in
+
+1. Sign out, then sign in as PNJP000001 with the PIN. The screen is the same as after a scan (tabs on top, "Xong"), with an extra "Mã QR đăng nhập" button.
+2. Save a day: the success screen signs out after 8 seconds. Leave the screen alone: the warning appears after 105 seconds and the sign-out at 120.
+3. Sign in as the dept admin PNJP000002 with the PIN: the sidebar is there, and the session does not sign out by itself.
+
 ## 4. A QR never opens an admin screen
 
 1. Scan the HC admin's QR. The same employee frame appears, without admin tabs.

@@ -12,6 +12,8 @@ import vn.pnj.meal.rules.access.Role;
  * @param mustChangePin true only for PIN sessions of an employee whose PIN is temporary
  * @param sharedSession signed in with a login QR: a shared-device session that holds the employee
  *     role only, whatever the person's other roles (CR 2026-12-25)
+ * @param autoSignOut the session ends when idle and the web signs out by itself (after the idle
+ *     limit and after the success screen): QR sessions and employees without an admin role
  */
 public record RequestPrincipal(
     String sessionId,
@@ -27,7 +29,8 @@ public record RequestPrincipal(
     List<String> deptAdminPaths,
     List<String> hcFactoryIds,
     boolean mustChangePin,
-    boolean sharedSession) {
+    boolean sharedSession,
+    boolean autoSignOut) {
 
   public AccessPrincipal access() {
     return new AccessPrincipal(
